@@ -19,7 +19,12 @@ use CodeIgniter\RESTful\ResourceController;
  *                   (o solo "nombre_completo": "PEREZ LOPEZ JUAN", en orden paterno, materno, nombre(s); mejor mandarlos separados)
  *     "turno":      "12x12"              texto del turno: 12x12, 12 X 24, 24x24, 07:00 a 19:00, 19:00 a 07:00 ...
  *                   (o "id_turno": 1367 si ya conocen el id del turno en SIAG)
+ *     "foto":       base64 (o data-URI "data:image/jpeg;base64,...") jpg/png, máx. 5 MB   (opcional)
+ *     "foto_url":   https://... que SIAG descarga (jpg/png, máx. 5 MB)                      (opcional, alternativa a "foto")
  *   }
+ *   La foto se guarda como {CURP}.jpg|png y actualiza empleados.fotos, tanto en alta como en actualización.
+ *   La respuesta trae "foto_guardada": true/false (y "aviso" si no se pudo guardar; el empleado se guarda igual).
+ *   Cuidado con el tamaño: con lotes grandes mandar fotos por "foto_url" o en lotes chicos (límite del servidor por petición).
  *
  * Reglas:
  *  - Si viene numero_empleado, el empleado se crea con ESE id (no se usa el autoincremental). Si ese número ya
@@ -135,8 +140,11 @@ class WebhookEmpleadosController extends ResourceController
                 if ($materno !== '') $set['materno'] = $materno;
                 if ($turno !== null) $set['id_turno'] = $turno;
                 if ($idExt !== null && ($emp['id_externo'] === null || $emp['id_externo'] === '')) $set['id_externo'] = $idExt;
+                [$urlFoto, $avisoFoto] = $this->guardarFoto($it, $curp);
+                if ($urlFoto !== null) $set['fotos'] = $urlFoto;
+                $aviso = $aviso ?? $avisoFoto;
                 $db->table('empleados')->where('id', (int)$emp['id'])->update($set);
-                return $this->ficha($db, (int)$emp['id'], 'actualizado', $aviso);
+                return $this->ficha($db, (int)$emp['id'], 'actualizado', $aviso, $urlFoto !== null);
             }
 
             if ($nombre === '' || $paterno === '') return ['resultado' => 'error', 'mensaje' => 'Para crear un empleado se requiere nombre y paterno'];
@@ -150,10 +158,13 @@ class WebhookEmpleadosController extends ResourceController
                 'created_by' => $creadoPor, 'id_externo' => $idExt,
             ];
             if ($num !== null) $fila['id'] = $num;   // el número lo asigna la otra plataforma
+            [$urlFoto, $avisoFoto] = $this->guardarFoto($it, $curp);
+            if ($urlFoto !== null) $fila['fotos'] = $urlFoto;
+            $aviso = $aviso ?? $avisoFoto;
             $db->table('empleados')->insert($fila);
             $id = $num !== null ? $num : (int)$db->insertID();
             if ($id <= 0) return ['resultado' => 'error', 'mensaje' => 'No se pudo crear el empleado'];
-            return $this->ficha($db, $id, 'creado', $aviso);
+            return $this->ficha($db, $id, 'creado', $aviso, $urlFoto !== null);
         } catch (\Throwable $e) {
             log_message('error', 'Webhook empleados: ' . $e->getMessage());
             return ['resultado' => 'error', 'mensaje' => 'Error al guardar (¿falta correr migracion_webhook_empleados.sql?)'];
@@ -398,7 +409,70 @@ class WebhookEmpleadosController extends ResourceController
         return ['', $t[0] ?? '', ''];
     }
 
-    private function ficha($db, int $id, string $resultado, ?string $aviso = null): array
+    /**
+     * Guarda la foto que manda la otra plataforma. Acepta:
+     *   "foto": base64 puro o data-URI ("data:image/jpeg;base64,...")   (jpg/png, máx. 5 MB)
+     *   "foto_url": https://... que SIAG descarga (jpg/png, máx. 5 MB)
+     * Se guarda como {CURP}.jpg|png en FOTOS_PATH (igual que las fotos subidas desde el panel).
+     * @return array{0:?string,1:?string} [url guardada o null, aviso o null]
+     */
+    private function guardarFoto(array $it, string $curp): array
+    {
+        $b64 = isset($it['foto']) && is_string($it['foto']) ? trim($it['foto']) : '';
+        $url = isset($it['foto_url']) && is_string($it['foto_url']) ? trim($it['foto_url']) : '';
+        if ($url === '' && preg_match('#^https?://#i', $b64)) { $url = $b64; $b64 = ''; }   // "foto" también puede traer un link
+        if ($b64 === '' && $url === '') return [null, null];
+
+        $max = 5 * 1024 * 1024;
+        $bin = false;
+        if ($b64 !== '') {
+            if (preg_match('/^data:[^;,]*;base64,/i', $b64)) $b64 = substr($b64, strpos($b64, ',') + 1);
+            if (strlen($b64) > (int)($max * 1.4)) return [null, 'Foto no guardada: pesa más de 5 MB'];
+            $bin = base64_decode(preg_replace('/\s+/', '', $b64), true);
+        } else {
+            $bin = $this->descargar($url, $max);
+        }
+        if ($bin === false || $bin === '' || strlen($bin) > $max) return [null, 'Foto no guardada: no se pudo leer la imagen (base64/URL inválida o mayor a 5 MB)'];
+
+        $info = @getimagesizefromstring($bin);
+        $ext  = ['image/jpeg' => 'jpg', 'image/png' => 'png'][$info['mime'] ?? ''] ?? null;
+        if (!$ext) return [null, 'Foto no guardada: el formato debe ser jpg o png'];
+
+        try {
+            $base = rtrim((string)env('FOTOS_PATH', FCPATH . 'fotos/'), '/\\');
+            if (!is_dir($base) && !mkdir($base, 0755, true)) return [null, 'Foto no guardada: no se pudo crear la carpeta'];
+            foreach (['jpg', 'png'] as $e) { $f = $base . '/' . $curp . '.' . $e; if (is_file($f)) @unlink($f); }
+            if (file_put_contents($base . '/' . $curp . '.' . $ext, $bin) === false) return [null, 'Foto no guardada: error al escribir el archivo'];
+        } catch (\Throwable $e) {
+            log_message('error', 'Webhook empleados foto: ' . $e->getMessage());
+            return [null, 'Foto no guardada: error interno'];
+        }
+        return [rtrim((string)env('FOTOS_URL', base_url('fotos/')), '/') . '/' . $curp . '.' . $ext, null];
+    }
+
+    /** Descarga una imagen por https (bloquea IPs privadas/locales) con límite de tamaño. */
+    private function descargar(string $url, int $max)
+    {
+        $p = parse_url($url);
+        if (!$p || strtolower($p['scheme'] ?? '') !== 'https' || empty($p['host'])) return false;
+        $ip = gethostbyname($p['host']);
+        if (!filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE)) return false;
+
+        $ch = curl_init($url);
+        curl_setopt_array($ch, [
+            CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 15, CURLOPT_CONNECTTIMEOUT => 6,
+            CURLOPT_FOLLOWLOCATION => false, CURLOPT_PROTOCOLS => CURLPROTO_HTTPS,
+            CURLOPT_RESOLVE => [$p['host'] . ':' . ($p['port'] ?? 443) . ':' . $ip],
+            CURLOPT_NOPROGRESS => false,
+            CURLOPT_PROGRESSFUNCTION => fn($r, $dt, $dl) => $dl > $max ? 1 : 0,
+        ]);
+        $bin  = curl_exec($ch);
+        $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        curl_close($ch);
+        return ($bin !== false && $code === 200) ? $bin : false;
+    }
+
+    private function ficha($db, int $id, string $resultado, ?string $aviso = null, bool $fotoGuardada = false): array
     {
         $e = $db->query('SELECT id, rostro_enrolado FROM empleados WHERE id = ?', [$id])->getRowArray();
         return [
@@ -407,6 +481,7 @@ class WebhookEmpleadosController extends ResourceController
             'id'              => $id,
             'numero_empleado' => str_pad((string)$id, 6, '0', STR_PAD_LEFT),
             'rostro_enrolado' => (int)($e['rostro_enrolado'] ?? 0) === 1,
+            'foto_guardada'   => $fotoGuardada,
         ];
     }
 

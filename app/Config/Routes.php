@@ -190,6 +190,9 @@ $routes->group('api', function ($routes) {
         $routes->get('mantenimiento/cerrar-entradas', 'Api\V1\MantenimientoController::cerrarEntradas');
         $routes->get('mantenimiento/purgar-evidencias', 'Api\V1\MantenimientoController::purgarEvidencias');
         $routes->get('mantenimiento/corregir-cierres', 'Api\V1\MantenimientoController::corregirCierres');
+        $routes->get('mantenimiento/enviar-checadas', 'Api\V1\MantenimientoController::enviarChecadas');
+        $routes->get('mantenimiento/gss-mapear-sedes', 'Api\V1\MantenimientoController::mapearSedesGss');
+        $routes->get('mantenimiento/gss-resumen', 'Api\V1\MantenimientoController::resumenGss');
         $routes->get('asistencias/(:num)/evidencia', 'Api\V1\EvidenciaController::ver/$1', ['filter' => 'jwt']);
 
         /* ─────────────────────────────────────────────────

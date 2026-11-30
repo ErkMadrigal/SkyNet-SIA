@@ -81,4 +81,43 @@ class MantenimientoController extends ResourceController
             return $this->respond(['status' => 'error', 'message' => 'Error al purgar'], 500);
         }
     }
+
+    private function sinCronKey(): bool
+    {
+        $esperada = (string) env('CRON_KEY', '');
+        return $esperada === '' || !hash_equals($esperada, (string) ($this->request->getGet('key') ?? ''));
+    }
+
+    /** GET /api/v1/mantenimiento/enviar-checadas?key=XXXX — cron cada 5 min: manda las checadas a Grupo SS. */
+    public function enviarChecadas()
+    {
+        if ($this->sinCronKey()) return $this->respond(['status' => 'error', 'message' => 'No autorizado'], 403);
+        try {
+            $r = \App\Libraries\ChecadasGssLibrary::correr();
+        } catch (\Throwable $e) {
+            log_message('error', 'Cron enviar-checadas: ' . $e->getMessage());
+            \App\Libraries\CronEstadoLibrary::registrar('enviar_checadas', false, $e->getMessage());
+            return $this->respond(['status' => 'error', 'message' => 'Error al enviar checadas (¿falta correr migracion_checadas_gss.sql?)'], 500);
+        }
+        $det = isset($r['mensaje']) ? $r['mensaje'] : "Encoló {$r['encoladas']}, envió {$r['enviadas']}, rechazadas {$r['rechazadas']}, sin sede {$r['sin_sede']}, pendientes {$r['pendientes']}" . ($r['error'] ? " · {$r['error']}" : '');
+        \App\Libraries\CronEstadoLibrary::registrar('enviar_checadas', (bool)$r['ok'], $det);
+        return $this->respond(['status' => $r['ok'] ? 'ok' : 'error'] + $r);
+    }
+
+    /** GET /api/v1/mantenimiento/gss-mapear-sedes?key=XXXX&simular=1&limite=100 — liga servicios de SIAG con las sedes de Grupo SS por nombre exacto. */
+    public function mapearSedesGss()
+    {
+        if ($this->sinCronKey()) return $this->respond(['status' => 'error', 'message' => 'No autorizado'], 403);
+        $simular = $this->request->getGet('simular') !== '0';
+        $r = \App\Libraries\ChecadasGssLibrary::mapearSedes($simular, (int)($this->request->getGet('limite') ?? 100));
+        return $this->respond(['status' => $r['error'] ? 'error' : 'ok', 'simulacion' => $simular] + $r);
+    }
+
+    /** GET /api/v1/mantenimiento/gss-resumen?key=XXXX — cómo va la cola de checadas. */
+    public function resumenGss()
+    {
+        if ($this->sinCronKey()) return $this->respond(['status' => 'error', 'message' => 'No autorizado'], 403);
+        try { return $this->respond(['status' => 'ok'] + \App\Libraries\ChecadasGssLibrary::resumen()); }
+        catch (\Throwable $e) { return $this->respond(['status' => 'error', 'message' => 'Falta correr migracion_checadas_gss.sql'], 500); }
+    }
 }

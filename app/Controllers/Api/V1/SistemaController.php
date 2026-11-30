@@ -19,6 +19,8 @@ class SistemaController extends ResourceController
          'minutos' => '0,30', 'horas' => '*', 'texto' => 'Cada 30 minutos (minutos 0 y 30)', 'cada_seg' => 1800],
         ['clave' => 'purgar_evidencias', 'nombre' => 'Limpieza de evidencias',        'detalle' => 'Borra las fotos de evidencia que ya cumplieron su retención',
          'minutos' => '15', 'horas' => '3', 'texto' => 'Todos los días a las 3:15', 'cada_seg' => 86400],
+        ['clave' => 'enviar_checadas',   'nombre' => 'Envío de checadas a Grupo SS',  'detalle' => 'Manda las entradas y salidas (app y biométrico) al webhook de checadas; reintenta ante 429/503',
+         'minutos' => '0,5,10,15,20,25,30,35,40,45,50,55', 'horas' => '*', 'texto' => 'Cada 5 minutos', 'cada_seg' => 300],
     ];
 
     public function estado()

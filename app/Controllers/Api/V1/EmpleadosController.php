@@ -151,6 +151,10 @@ class EmpleadosController extends ResourceController
      */
     public function create(): mixed
     {
+        // Las altas llegan por el webhook de Grupo SS. Para reabrir el alta manual: ALTA_EMPLEADOS_MANUAL=true en el .env
+        if (!filter_var(env('ALTA_EMPLEADOS_MANUAL', false), FILTER_VALIDATE_BOOLEAN)) {
+            return $this->respond(['status' => 'error', 'message' => 'El alta manual de empleados está deshabilitada. Las altas llegan desde la plataforma de Grupo SS.'], 403);
+        }
         $actor = $this->request->jwtUser;
 
         // Limpia la interbancaria antes de validar (puede venir con guiones de formato)
