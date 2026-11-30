@@ -11,6 +11,9 @@ use CodeIgniter\RESTful\ResourceController;
  *   GET empleados/consulta?rfc=&curp=&nss=       una, dos o las tres (todas las enviadas deben coincidir)
  *   GET empleados/consulta?numero=000178         por número de empleado
  *
+ * Cada empleado trae también su turno: "turno" (texto del catálogo), "id_turno" y "horario"
+ *   {entrada:"07:00", salida:"19:00", duracion_horas:12, cruza_dia:false}. entrada/salida van null si el turno no
+ *   tiene hora fija conocida (ej. "12 X 12" sin ventana); duracion_horas sí viene.
  * Opcionales: limit (1-100, default 50), bajas=1 (incluye dados de baja).
  * Exacta si el dato viene completo, por prefijo (mín. 4 caracteres) si es parcial.
  */
@@ -88,10 +91,12 @@ class EmpleadosConsultaController extends ResourceController
 
         $sql = "SELECT e.id, CONCAT_WS(' ', e.nombre, e.paterno, e.materno) AS nombreCompleto,
                        e.curp, e.rfc, e.nss, e.fotos, e.rostro_enrolado, e.alergias,
-                       ms.valor AS tipoSangre, e.nombreEmergencia, e.telefonoEmergencia, mp.valor AS parentesco
+                       ms.valor AS tipoSangre, e.nombreEmergencia, e.telefonoEmergencia, mp.valor AS parentesco,
+                       e.id_turno, mt.valor AS turno
                 FROM empleados e
                 LEFT JOIN multicatalogo ms ON ms.id = e.tipoSangre
                 LEFT JOIN multicatalogo mp ON mp.id = e.parentesco
+                LEFT JOIN multicatalogo mt ON mt.id = e.id_turno
                 WHERE " . implode(' AND ', $where) . "
                 ORDER BY e.id LIMIT {$limit}";
 
@@ -110,7 +115,11 @@ class EmpleadosConsultaController extends ResourceController
             'curp'               => $r['curp'],
             'rfc'                => $r['rfc'],
             'nss'                => $r['nss'],
-            'foto'               => $r['fotos'] ? $base . ltrim((string)$r['fotos'], '/') : null,
+            // fotos guarda la URL completa; si trae solo el nombre del archivo se le antepone la base
+            'foto'               => $r['fotos'] ? (preg_match('#^https?://#i', (string)$r['fotos']) ? $r['fotos'] : $base . ltrim((string)$r['fotos'], '/')) : null,
+            'turno'              => $r['turno'],
+            'id_turno'           => $r['id_turno'] !== null ? (int)$r['id_turno'] : null,
+            'horario'            => \App\Libraries\TurnosLibrary::horario((int)($r['id_turno'] ?? 0), (string)($r['turno'] ?? '')),
             'rostro_enrolado'    => (int)$r['rostro_enrolado'] === 1,
             'alergias'           => $r['alergias'],
             'tipoSangre'         => $r['tipoSangre'],

@@ -105,6 +105,27 @@ class TurnosLibrary
         return self::$cache[$idTurno] = $h;
     }
 
+    /**
+     * Horario del turno para mostrarlo/enviarlo: hora de entrada y salida si se conocen.
+     * Sale del texto ("07:00 a 19:00") o, si el turno es "12 X 12", "24 x 24"..., de la ventana fija conocida (CONFIG);
+     * si no hay forma de saberlo, entrada/salida van null.
+     * @return array{entrada:?string,salida:?string,duracion_horas:?float,cruza_dia:bool}
+     */
+    public static function horario(int $idTurno, string $texto = ''): array
+    {
+        $ent = $sal = null;
+        if (preg_match('/(\d{1,2})\s*:\s*(\d{2})\s*(?:hrs?|horas?)?\s*(?:a|-|al)\s*(\d{1,2})\s*:\s*(\d{2})/i', $texto, $m)) {
+            $ent = sprintf('%02d:%02d', $m[1], $m[2]);
+            $sal = sprintf('%02d:%02d', $m[3], $m[4]);
+        } elseif (isset(self::CONFIG[$idTurno])) {
+            $ent = self::CONFIG[$idTurno]['entrada'];
+            $sal = self::CONFIG[$idTurno]['salida'];
+        }
+        $dur = $idTurno ? self::duracionHoras($idTurno) : null;
+        $cruza = $ent !== null && $sal !== null && $sal <= $ent;
+        return ['entrada' => $ent, 'salida' => $sal, 'duracion_horas' => $dur, 'cruza_dia' => $cruza];
+    }
+
     /** Fecha/hora en que termina el turno contando desde la entrada real, o null si no se conoce la duración. */
     public static function horaSalida(int $idTurno, \DateTime $entrada): ?\DateTime
     {
