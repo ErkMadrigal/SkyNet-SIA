@@ -529,7 +529,8 @@ class WebhookEmpleadosController extends ResourceController
                 'curp' => isset($it['curp']) ? mb_substr((string)$it['curp'], 0, 20) : null,
                 'resultado' => $r['resultado'], 'id_empleado' => $r['id'] ?? null,
                 'mensaje' => $r['mensaje'] ?? null, 'payload' => json_encode($this->sinFoto($it), JSON_UNESCAPED_UNICODE),
-                'created_at' => date('Y-m-d H:i:s'),
+                // Hora de México (el servidor trabaja en UTC y salía 6 horas adelantada)
+                'created_at' => (new \DateTime('now', new \DateTimeZone('America/Mexico_City')))->format('Y-m-d H:i:s'),
             ]);
         } catch (\Throwable $e) { /* bitácora aún sin migrar: no se pierde el aviso */ }
     }
