@@ -70,7 +70,7 @@ class UsuarioModel extends Model
         }
 
         // Actualizar último login
-        $this->update($usuario['id'], ['ultimo_login' => date('Y-m-d H:i:s')]);
+        $this->update($usuario['id'], ['ultimo_login' => \App\Libraries\TiempoLibrary::ahora()]);
 
         return $usuario;
     }
@@ -114,7 +114,7 @@ class UsuarioModel extends Model
     {
         return $this->update($id, [
             'is_deleted' => 1,
-            'deleted_at' => date('Y-m-d H:i:s'),
+            'deleted_at' => \App\Libraries\TiempoLibrary::ahora(),
             'estatus'    => 0,
         ]);
     }

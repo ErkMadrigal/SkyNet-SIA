@@ -56,7 +56,7 @@ class AuditLibrary
             }
 
             $db->table('audit_log')->insert([
-                'created_at'       => date('Y-m-d H:i:s'),
+                'created_at'       => \App\Libraries\TiempoLibrary::ahora(),
                 'actor_user_id'    => $actorId,
                 'actor_name'       => self::resolverNombre($actorId),
                 'action'           => strtoupper(substr($action, 0, 40)),

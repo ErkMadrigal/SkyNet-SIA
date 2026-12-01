@@ -685,7 +685,7 @@ class EmpleadosController extends ResourceController
                     continue;
                 }
 
-                $set['updated_at'] = date('Y-m-d H:i:s');
+                $set['updated_at'] = \App\Libraries\TiempoLibrary::ahora();
                 $set['updated_by'] = (int)$actor->id;
 
                 $db->table('empleados')->where('id', $id)->update($set);

@@ -440,7 +440,7 @@ class CamarasController extends ResourceController
         if ($cambio) {
             $db->table('camara_tickets')->where('id', (int)$id)->update([
                 'estatus'     => $cambio,
-                'resolved_at' => $cambio === 'resuelto' ? date('Y-m-d H:i:s') : null,
+                'resolved_at' => $cambio === 'resuelto' ? \App\Libraries\TiempoLibrary::ahora() : null,
             ]);
 
             // Si ya no quedan tickets sin resolver, la cámara vuelve a "activa"

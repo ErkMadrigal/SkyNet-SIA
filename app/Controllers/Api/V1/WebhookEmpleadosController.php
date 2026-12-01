@@ -137,7 +137,7 @@ class WebhookEmpleadosController extends ResourceController
                 if ($num !== null && (int)$emp['id'] !== $num) {
                     return ['resultado' => 'error', 'mensaje' => 'La CURP ya existe en SIAG con el número ' . str_pad((string)$emp['id'], 6, '0', STR_PAD_LEFT) . ', distinto al enviado', 'id' => (int)$emp['id']];
                 }
-                $set = ['updated_at' => date('Y-m-d H:i:s')];
+                $set = ['updated_at' => \App\Libraries\TiempoLibrary::ahora()];
                 if ($nombre !== '')  $set['nombre']  = $nombre;
                 if ($paterno !== '') $set['paterno'] = $paterno;
                 if ($materno !== '') $set['materno'] = $materno;
@@ -377,7 +377,7 @@ class WebhookEmpleadosController extends ResourceController
             $base = ['numero_empleado' => str_pad((string)$emp['id'], 6, '0', STR_PAD_LEFT)];
             if (!empty($emp['migrado_at'])) return $base + ['resultado' => 'ya_confirmado', 'migrado_at' => $emp['migrado_at'], 'id' => (int)$emp['id']];
 
-            $ahora = date('Y-m-d H:i:s');
+            $ahora = \App\Libraries\TiempoLibrary::ahora();
             $db->table('empleados')->where('id', (int)$emp['id'])->update(['migrado_at' => $ahora]);
             return $base + ['resultado' => 'confirmado', 'migrado_at' => $ahora, 'id' => (int)$emp['id']];
         } catch (\Throwable $e) {

@@ -290,7 +290,7 @@ class MesaAyudaController extends ResourceController
             }
             $upd['estatus'] = $body['estatus'];
             $upd['resolved_at'] = in_array($body['estatus'], ['resuelto', 'cerrado'], true)
-                ? ($t['resolved_at'] ?: date('Y-m-d H:i:s')) : null;
+                ? ($t['resolved_at'] ?: \App\Libraries\TiempoLibrary::ahora()) : null;
             $cambios[] = "Estatus: {$t['estatus']} → {$body['estatus']}";
         }
 

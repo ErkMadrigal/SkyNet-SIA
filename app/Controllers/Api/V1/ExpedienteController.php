@@ -172,7 +172,7 @@ class ExpedienteController extends ResourceController
         $actor = $this->request->jwtUser;
         $db->table('empleado_documentos')->where('id', $docId)->update([
             'estado' => $estado, 'motivo_rechazo' => $motivo,
-            'revisado_por' => (int)$actor->id, 'revisado_at' => date('Y-m-d H:i:s'),
+            'revisado_por' => (int)$actor->id, 'revisado_at' => \App\Libraries\TiempoLibrary::ahora(),
         ]);
         AuditLibrary::log((int)$actor->id, $estado === 'aprobado' ? 'APROBAR_DOCUMENTO_EXPEDIENTE' : 'RECHAZAR_DOCUMENTO_EXPEDIENTE', 'empleados', (string)$doc['id_empleado'], $doc['nombre_original']);
         return $this->respond(['status' => 'ok', 'message' => $estado === 'aprobado' ? 'Documento aprobado' : 'Documento rechazado']);

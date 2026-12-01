@@ -54,8 +54,8 @@ class TokenQrModel extends Model
         $this->db->table('asistencias')->insert([
             'id_empleado' => $tokenData['id_empleado'],
             'id_token'    => $tokenData['id'],
-            'fecha'       => date('Y-m-d'),
-            'hora'        => date('H:i:s'),
+            'fecha'       => \App\Libraries\TiempoLibrary::hoy(),
+            'hora'        => \App\Libraries\TiempoLibrary::hora(),
             'id_status'   => 1,
         ]);
 

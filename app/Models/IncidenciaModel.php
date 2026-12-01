@@ -237,7 +237,7 @@ class IncidenciaModel extends Model
     public function crear(array $datos): array
     {
         try {
-            $datos['fecha_alta'] = date('Y-m-d H:i:s');
+            $datos['fecha_alta'] = \App\Libraries\TiempoLibrary::ahora();
             $datos['activo']     = 0; // pendiente de aprobación
             $id = $this->insert($datos, true);
             return ['status' => 'ok', 'mensaje' => 'Incidencia registrada correctamente', 'id' => $id];
@@ -257,7 +257,7 @@ class IncidenciaModel extends Model
                 'activo'           => $tipo,
                 'comentario'       => $comentario,
                 'approved_by'      => $userId,
-                'fecha_aprobacion' => date('Y-m-d H:i:s'),
+                'fecha_aprobacion' => \App\Libraries\TiempoLibrary::ahora(),
             ]);
 
             $affected = $this->db->affectedRows();

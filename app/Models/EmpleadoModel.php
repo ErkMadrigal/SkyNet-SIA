@@ -223,7 +223,7 @@ class EmpleadoModel extends Model
     public function actualizarPersonal(int $id, array $datos): array
     {
         try {
-            $datos['updated_at'] = date('Y-m-d H:i:s');
+            $datos['updated_at'] = \App\Libraries\TiempoLibrary::ahora();
             $this->update($id, $datos);
             return ['status' => 'ok', 'mensaje' => 'Datos personales actualizados'];
         } catch (\Exception $e) {
@@ -237,7 +237,7 @@ class EmpleadoModel extends Model
     public function actualizarTrabajo(int $id, array $datos): array
     {
         try {
-            $datos['updated_at'] = date('Y-m-d H:i:s');
+            $datos['updated_at'] = \App\Libraries\TiempoLibrary::ahora();
             $this->update($id, $datos);
             return ['status' => 'ok', 'mensaje' => 'Datos laborales actualizados'];
         } catch (\Exception $e) {
@@ -251,7 +251,7 @@ class EmpleadoModel extends Model
     public function actualizarBancario(int $id, array $datos): array
     {
         try {
-            $datos['updated_at'] = date('Y-m-d H:i:s');
+            $datos['updated_at'] = \App\Libraries\TiempoLibrary::ahora();
             $this->update($id, $datos);
             return ['status' => 'ok', 'mensaje' => 'Datos bancarios actualizados'];
         } catch (\Exception $e) {
@@ -267,7 +267,7 @@ class EmpleadoModel extends Model
         try {
             $this->update($id, [
                 'fotos'      => $rutaFoto,
-                'updated_at' => date('Y-m-d H:i:s'),
+                'updated_at' => \App\Libraries\TiempoLibrary::ahora(),
                 'updated_by' => $updatedBy,
             ]);
             return ['status' => 'ok', 'mensaje' => 'Foto actualizada'];
@@ -283,7 +283,7 @@ class EmpleadoModel extends Model
     {
         $this->update($id, [
             'estado_actual'   => $estado,
-            'ultima_actividad' => date('Y-m-d H:i:s'),
+            'ultima_actividad' => \App\Libraries\TiempoLibrary::ahora(),
         ]);
     }
 
@@ -302,7 +302,7 @@ class EmpleadoModel extends Model
             $this->update($id, [
                 'estatus'    => 0,
                 'is_deleted' => 1,
-                'deleted_at' => date('Y-m-d H:i:s'),
+                'deleted_at' => \App\Libraries\TiempoLibrary::ahora(),
                 'deleted_by' => $userId,
                 'acceso_biometrico'  => 0,
             ]);
