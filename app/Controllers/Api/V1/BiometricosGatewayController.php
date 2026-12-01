@@ -51,7 +51,7 @@ class BiometricosGatewayController extends ResourceController
         $hasta = new \DateTime('now', $tz);
         $desde = (clone $hasta)->modify("-{$horas} hours");
         $db = \Config\Database::connect();
-        $nuevas = 0; $leidas = 0; $errores = []; $detalle = [];
+        $nuevas = 0; $leidas = 0; $errores = []; $detalle = []; $idEq = [];
 
         foreach (GW::equipos() as $eq) {
             try {
@@ -77,9 +77,22 @@ class BiometricosGatewayController extends ResourceController
                     // Misma persona a la misma hora = misma checada (el nombre del equipo cambia según la vía: webhook o gateway)
                     $ya = $db->query('SELECT 1 FROM hikvision_eventos WHERE empleado_no = ? AND fecha_evento = ? LIMIT 1',
                         [$no, $fecha . ' ' . $hora])->getRowArray();
+                    // Equipo por número de serie (se da de alta solo si no existe)
+                    if (!array_key_exists($serie, $idEq)) {
+                        $idEq[$serie] = null;
+                        try {
+                            $q = $db->query('SELECT id FROM biometricos_equipos WHERE serie = ? LIMIT 1', [$serie])->getRowArray();
+                            if ($q) $idEq[$serie] = (int)$q['id'];
+                            else {
+                                $db->query('INSERT INTO biometricos_equipos (nombre, serie, auto_registrado, ultimo_evento_at, eventos_total) VALUES (?,?,1,NOW(),0)', [$eq['nombre'], $serie]);
+                                $idEq[$serie] = (int)$db->insertID() ?: null;
+                            }
+                        } catch (\Throwable $x) { /* si la tabla pide MAC u otro dato, se deja sin equipo */ }
+                    }
                     if (!$ya) {
                         try {
                             $db->table('hikvision_eventos')->insert([
+                                'id_equipo' => $idEq[$serie],
                                 'recibido_at' => date('Y-m-d H:i:s'), 'ip' => 'gateway', 'content_type' => 'gateway/acsevent',
                                 'empleado_no' => mb_substr($no, 0, 40), 'nombre' => $nombre, 'fecha_evento' => $fecha . ' ' . $hora,
                                 'dispositivo' => mb_substr($serie, 0, 80), 'major' => (int)($e['major'] ?? 5), 'minor' => (int)($e['minor'] ?? 0),
