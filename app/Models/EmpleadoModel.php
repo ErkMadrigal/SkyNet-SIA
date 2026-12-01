@@ -663,10 +663,13 @@ class EmpleadoModel extends Model
                 WHERE id = ?
             ", [$idEmpleado, $idEmpleado]);
 
+            $idNuevo = $this->db->insertID();
+            \App\Libraries\ChecadasGssLibrary::tiempoReal();   // manda la checada a Grupo SS al momento (si falla, la reintenta el cron)
+
             return [
                 'status'  => 'ok',
                 'mensaje' => $status === 1 ? 'Entrada registrada' : 'Salida registrada',
-                'id'      => $this->db->insertID(),
+                'id'      => $idNuevo,
             ];
         } catch (\Exception $e) {
             return ['status' => 'error', 'mensaje' => $e->getMessage()];

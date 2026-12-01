@@ -113,7 +113,26 @@ class ChecadasGssLibrary
 
     /* ───────────────────────── 2) ENVIAR ───────────────────────── */
 
-    public static function enviar($db, int $maxLotes = 20): array
+    /**
+     * Tiempo real: se llama justo después de registrar una checada (app o biométrico). Encola lo nuevo y manda
+     * SOLO esas checadas, con timeout corto para no frenar la respuesta. Si falla (429/503/red), queda en la cola
+     * y el cron la reintenta. Nunca lanza excepción: no debe romper el registro de la asistencia.
+     */
+    public static function tiempoReal(): void
+    {
+        try {
+            if (!self::configurado()) return;
+            $db = \Config\Database::connect();
+            $antes = (int)($db->query('SELECT COALESCE(MAX(id),0) m FROM checadas_gss_cola')->getRow()->m ?? 0);
+            self::encolar($db);
+            $ids = array_column($db->query("SELECT id FROM checadas_gss_cola WHERE id > ? AND estado IN ('pendiente','sin_sede')", [$antes])->getResultArray(), 'id');
+            if ($ids) self::enviar($db, 1, 4, array_map('intval', $ids));
+        } catch (\Throwable $e) {
+            log_message('error', 'GSS tiempo real: ' . $e->getMessage());
+        }
+    }
+
+    public static function enviar($db, int $maxLotes = 20, int $timeout = 10, ?array $soloIds = null): array
     {
         $c = self::cfg();
         $mx = new \DateTimeZone(self::TZ);
@@ -132,6 +151,7 @@ class ChecadasGssLibrary
                 LEFT JOIN servicios s ON s.id = q.id_ubicacion
                 WHERE q.estado IN ('pendiente','reintento','sin_sede')
                   AND (q.proximo_intento IS NULL OR q.proximo_intento <= NOW())
+                  " . ($soloIds !== null ? 'AND q.id IN (' . implode(',', array_map('intval', $soloIds ?: [0])) . ')' : '') . "
                 ORDER BY q.fecha, q.hora, q.id LIMIT 500", [])->getResultArray();
             if (!$rows) break;
 
@@ -165,7 +185,7 @@ class ChecadasGssLibrary
             }
             if (!$lote) continue;   // todo el bloque quedó sin sede/ubicación (ya salió de la cola de este ciclo): siguiente bloque
 
-            [$code, $body, $retryAfter] = self::post($c['url'] . '/api/external/v1/webhooks/check-ins', $c['key'], ['checkIns' => $lote]);
+            [$code, $body, $retryAfter] = self::post($c['url'] . '/api/external/v1/webhooks/check-ins', $c['key'], ['checkIns' => $lote], $timeout);
             $lotes++;
             $ids = array_column($items, 'id');
 
@@ -209,12 +229,12 @@ class ChecadasGssLibrary
     }
 
     /** @return array{0:int,1:?array,2:?int} [http, json, retry-after segundos] */
-    private static function post(string $url, string $key, array $payload): array
+    private static function post(string $url, string $key, array $payload, int $timeout = 10): array
     {
         $ra = null;
         $ch = curl_init($url);
         curl_setopt_array($ch, [
-            CURLOPT_POST => true, CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 10, CURLOPT_CONNECTTIMEOUT => 5,
+            CURLOPT_POST => true, CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => $timeout, CURLOPT_CONNECTTIMEOUT => min(5, $timeout),
             CURLOPT_PROTOCOLS => CURLPROTO_HTTPS,
             CURLOPT_HTTPHEADER => ['Content-Type: application/json', 'X-Api-Key: ' . $key],
             CURLOPT_POSTFIELDS => json_encode($payload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),

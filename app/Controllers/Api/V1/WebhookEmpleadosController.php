@@ -17,7 +17,8 @@ use CodeIgniter\RESTful\ResourceController;
  *     "curp":       "XXXX000000HXXXXX00",  obligatorio, 18 caracteres
  *     "nombre":     "JUAN", "paterno": "PEREZ", "materno": "LOPEZ",
  *                   (o solo "nombre_completo": "PEREZ LOPEZ JUAN", en orden paterno, materno, nombre(s); mejor mandarlos separados)
- *     "turno":      "12x12"              texto del turno: 12x12, 12 X 24, 24x24, 07:00 a 19:00, 19:00 a 07:00 ...
+ *     "turno":      "12x12"              texto del turno: 12x12, 12 X 24, 24x24, 8x8, 07:00 a 19:00, 19:00 a 07:00 ...
+ *                   (un turno NxN que no exista en el catálogo se da de alta solo; la respuesta trae "turno" y "horario")
  *                   (o "id_turno": 1367 si ya conocen el id del turno en SIAG)
  *     "foto":       base64 (o data-URI "data:image/jpeg;base64,...") jpg/png, máx. 5 MB   (opcional)
  *     "foto_url":   https://... que SIAG descarga (jpg/png, máx. 5 MB)                      (opcional, alternativa a "foto")
@@ -32,6 +33,8 @@ use CodeIgniter\RESTful\ResourceController;
  *  - Se busca por numero_empleado, luego id_externo y luego CURP. Si existe se actualizan SOLO nombre, apellidos y turno
  *    (si vienen). La ubicación, el estatus y el rostro enrolado se quedan en SIAG y nunca se tocan aquí.
  *  - Si no existe se crea activo y con el rostro SIN enrolar (la tablet lo manda a enrolarse).
+ *  - WEBHOOK_NUMERO_MINIMO (.env): último número creado a mano en SIAG. Un empleado NUEVO con numero_empleado menor o
+ *    igual a ese se rechaza (los existentes se siguen actualizando normal).
  *  - Es idempotente: mandar el mismo aviso dos veces no duplica nada.
  *  - Cada aviso queda en la bitácora webhook_empleados_log.
  *
@@ -148,6 +151,12 @@ class WebhookEmpleadosController extends ResourceController
             }
 
             if ($nombre === '' || $paterno === '') return ['resultado' => 'error', 'mensaje' => 'Para crear un empleado se requiere nombre y paterno'];
+
+            // Números hasta WEBHOOK_NUMERO_MINIMO son de SIAG (último creado a mano): no se asignan a empleados nuevos
+            $piso = (int)env('WEBHOOK_NUMERO_MINIMO', 0);
+            if ($num !== null && $piso > 0 && $num <= $piso) {
+                return ['resultado' => 'error', 'mensaje' => 'El número ' . str_pad((string)$num, 6, '0', STR_PAD_LEFT) . ' está reservado (SIAG llegó hasta el ' . str_pad((string)$piso, 6, '0', STR_PAD_LEFT) . '). Usa un número mayor.'];
+            }
 
             $fila = [
                 'nombre' => $nombre, 'paterno' => $paterno, 'materno' => $materno, 'curp' => $curp,
@@ -387,7 +396,17 @@ class WebhookEmpleadosController extends ResourceController
             }
         } catch (\Throwable $e) { /* sin catálogo: se usa el respaldo */ }
         $respaldo = ['12X12' => 1382, '12X24' => 1398, '24X24' => 1367, '07:00A19:00' => 1399, '19:00A07:00' => 1400];
-        return $respaldo[$buscado] ?? null;
+        if (isset($respaldo[$buscado])) return $respaldo[$buscado];
+
+        // Turno tipo "8x8", "8 X 16", "48x48" que aún no está en el catálogo: se da de alta ("8 X 8") y se usa
+        if (preg_match('/^(\d{1,2})X(\d{1,2})$/', $buscado, $m) && (int)$m[1] > 0 && (int)$m[1] <= 48 && (int)$m[2] <= 96) {
+            $valor = (int)$m[1] . ' X ' . (int)$m[2];
+            try {
+                $r = (new \App\Models\CatalogoModel())->newMultiCatalogo(7, $valor, 'Alta automática desde el webhook de empleados');
+                if (($r['status'] ?? '') === 'ok' && !empty($r['last_insert_id'])) return (int)$r['last_insert_id'];
+            } catch (\Throwable $e) { log_message('error', 'Webhook empleados: no se pudo crear el turno ' . $valor . ': ' . $e->getMessage()); }
+        }
+        return null;
     }
 
     /**
@@ -474,7 +493,10 @@ class WebhookEmpleadosController extends ResourceController
 
     private function ficha($db, int $id, string $resultado, ?string $aviso = null, bool $fotoGuardada = false): array
     {
-        $e = $db->query('SELECT id, rostro_enrolado FROM empleados WHERE id = ?', [$id])->getRowArray();
+        $e = $db->query('SELECT e.id, e.rostro_enrolado, e.id_turno, mt.valor AS turno
+                         FROM empleados e LEFT JOIN multicatalogo mt ON mt.id = e.id_turno WHERE e.id = ?', [$id])->getRowArray();
+        $h = \App\Libraries\TurnosLibrary::horario((int)($e['id_turno'] ?? 0), (string)($e['turno'] ?? ''));
+        unset($h['cruza_dia']);
         return [
             'resultado'       => $resultado,
             'aviso'           => $aviso,
@@ -482,6 +504,8 @@ class WebhookEmpleadosController extends ResourceController
             'numero_empleado' => str_pad((string)$id, 6, '0', STR_PAD_LEFT),
             'rostro_enrolado' => (int)($e['rostro_enrolado'] ?? 0) === 1,
             'foto_guardada'   => $fotoGuardada,
+            'turno'           => $e['turno'] ?? null,
+            'horario'         => $h,
         ];
     }
 

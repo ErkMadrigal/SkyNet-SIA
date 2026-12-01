@@ -80,6 +80,7 @@ class HikvisionController extends ResourceController
                         [$f['empleado_no'], $idEmp, mb_substr($f['nombre'], 0, 120), $f['fecha'], $f['hora'], 'evento', mb_substr($f['metodo'], 0, 30), 'ok']
                     );
                     $insertado = $db->affectedRows() > 0 ? 1 : 0;
+                    if ($insertado) \App\Libraries\ChecadasGssLibrary::tiempoReal();   // checada del biométrico -> Grupo SS al momento
                 }
             }
         } catch (\Throwable $e) { log_message('error', 'Hikvision log: ' . $e->getMessage()); }

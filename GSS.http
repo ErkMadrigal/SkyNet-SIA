@@ -1,0 +1,90 @@
+### ════════════════════════════════════════════════════════════
+###  Grupo SS — API de coordenadas de sedes
+###  Se corre en VS Code con la extensión "REST Client": clic en "Send Request" arriba de cada petición.
+###
+###  LLAVES: pégalas en @key_dev / @key_prod (están en el archivo Api-keys que mandó Grupo SS).
+###  No subas este archivo a git con las llaves puestas.
+### ════════════════════════════════════════════════════════════
+
+# Pruebas primero. Para producción cambia @base y @key por los de prod.
+@base_dev  = https://dev-api.grupo-ss.mx
+@base_prod = https://api.grupo-ss.mx
+@key_dev   = gss_ext_XMWIAUfBzELrQLpG05uVg83Vmg3WoahYk4X2lVQf
+@key_prod  = gss_ext_enggUy1CITIRAbGPnIllEF9kLOqBXub43hxq59uc
+
+@base = {{base_prod}}
+@key  = {{key_prod}}
+
+
+### 1. Buscar sede (por nombre, código o id; mínimo 3 caracteres)
+# @name buscar
+GET {{base}}/api/external/v1/sites?q=sede%20test&limit=10
+X-Api-Key: {{key}}
+
+
+### Guarda el id de la primera sede que regresó el paso 1
+@siteId = {{buscar.response.body.$.data[0].id}}
+
+
+### 2. Guardar coordenadas (agrega o corrige puntos; no quita nada)
+#    Sin "id" el punto es nuevo. Con "id" corrige uno tuyo (source = EXTERNAL).
+#    Todo o nada: si un punto falla, no se guarda ninguno.
+# @name guardar
+PUT {{base}}/api/external/v1/sites/{{siteId}}/coordinates
+X-Api-Key: {{key}}
+Content-Type: application/json
+
+{
+  "points": [
+    { "name": "Recinto Portuario de Veracruz", "latitude": 19.3388791, "longitude": -99.7347158 }
+  ]
+}
+
+
+### Guarda el id del primer punto de la respuesta del paso 2
+@coordId = {{guardar.response.body.$.data.coordinates[0].id}}
+
+
+### 2b. Corregir un punto que ya registraste (con su id)
+PUT {{base}}/api/external/v1/sites/{{siteId}}/coordinates
+X-Api-Key: {{key}}
+Content-Type: application/json
+
+{
+  "points": [
+    { "id": "{{coordId}}", "name": "Entrada principal (corregida)", "latitude": 19.432610, "longitude": -99.133210 }
+  ]
+}
+
+
+### 3. Quitar un punto tuyo (responde 204 sin cuerpo)
+DELETE {{base}}/api/external/v1/sites/{{siteId}}/coordinates/{{coordId}}
+X-Api-Key: {{key}}
+
+
+### ════════════════════════════════════════════════════════════
+###  Webhook de checadas (pruebas con personas de prueba acordadas, nunca empleados reales)
+### ════════════════════════════════════════════════════════════
+@key_checadas_dev = PEGA_AQUI_LA_LLAVE_DE_CHECADAS_DE_PRUEBAS
+
+POST {{base_dev}}/api/external/v1/webhooks/check-ins
+X-Api-Key: {{key_checadas_dev}}
+Content-Type: application/json
+
+{
+  "checkIns": [
+    {
+      "id": "000123",
+      "curp": "XXXX000000XXXXXX00",
+      "employeeName": "NOMBRE DE PRUEBA",
+      "date": "2026-11-30",
+      "time": "07:48:08",
+      "timeZone": "America/Mexico_City",
+      "type": "ENTRADA",
+      "siteId": "{{siteId}}",
+      "siteName": "SEDE DE PRUEBA",
+      "approximateLocation": { "latitude": 19.4326, "longitude": -99.1332 },
+      "lateMinutes": 0
+    }
+  ]
+}
