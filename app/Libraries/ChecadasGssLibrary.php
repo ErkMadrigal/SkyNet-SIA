@@ -31,7 +31,8 @@ class ChecadasGssLibrary
     public static function configurado(): bool
     {
         $c = self::cfg();
-        return $c['url'] !== '' && $c['key'] !== '' && preg_match('/^\d{4}-\d{2}-\d{2}$/', $c['desde']) === 1;
+        // GSS_CHECADAS_DESDE: "2026-11-30" (desde las 00:00) o "2026-11-30 20:08:49" (desde esa hora)
+        return $c['url'] !== '' && $c['key'] !== '' && preg_match('/^\d{4}-\d{2}-\d{2}( \d{2}:\d{2}(:\d{2})?)?$/', $c['desde']) === 1;
     }
 
     /** Corrida completa. @return array resumen */
@@ -50,7 +51,9 @@ class ChecadasGssLibrary
 
     public static function encolar($db): int
     {
-        $desde = self::cfg()['desde'];
+        $desdeCfg = self::cfg()['desde'];
+        $desde    = substr($desdeCfg, 0, 10);                                   // fecha (usa el índice)
+        $desdeDT  = strlen($desdeCfg) > 10 ? (strlen($desdeCfg) === 16 ? $desdeCfg . ':00' : $desdeCfg) : $desde . ' 00:00:00';   // fecha y hora exactas
         $n = 0;
 
         // App: entradas (1) y salidas (2) reales; los cierres automáticos del sistema NO son checadas
@@ -60,8 +63,8 @@ class ChecadasGssLibrary
         $rows = $db->query("
             SELECT a.id, a.id_empleado, a.id_ubicacion, a.fecha, a.hora, a.id_status, a.latitud, a.longitud, {$retardo} AS retardo
             FROM asistencias a
-            WHERE a.id > ? AND a.fecha >= ? AND a.id_status IN (1,2) {$filtroSistema}
-            ORDER BY a.id LIMIT 3000", [$cur, $desde])->getResultArray();
+            WHERE a.id > ? AND a.fecha >= ? AND CONCAT(a.fecha,' ',a.hora) >= ? AND a.id_status IN (1,2) {$filtroSistema}
+            ORDER BY a.id LIMIT 3000", [$cur, $desde, $desdeDT])->getResultArray();
         foreach ($rows as $r) {
             $tipo = (int)$r['id_status'] === 1 ? 'ENTRADA' : 'SALIDA';
             $db->query("INSERT IGNORE INTO checadas_gss_cola
@@ -78,8 +81,8 @@ class ChecadasGssLibrary
         $rows = $db->query("
             SELECT b.id, b.id_empleado, b.fecha, b.hora, e.id_turno, e.id_ubicacion_principal AS ubic
             FROM biometrico_logs b LEFT JOIN empleados e ON e.id = b.id_empleado
-            WHERE b.id > ? AND b.fecha >= ?
-            ORDER BY b.id LIMIT 3000", [$cur, $desde])->getResultArray();
+            WHERE b.id > ? AND b.fecha >= ? AND CONCAT(b.fecha,' ',b.hora) >= ?
+            ORDER BY b.id LIMIT 3000", [$cur, $desde, $desdeDT])->getResultArray();
         foreach ($rows as $r) {
             if (!$r['id_empleado']) {
                 $db->query("INSERT IGNORE INTO checadas_gss_cola (origen,id_origen,fecha,hora,tipo,estado,ultimo_error)
