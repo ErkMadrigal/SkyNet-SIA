@@ -230,6 +230,7 @@ $routes->group('api', function ($routes) {
         $routes->group('webhooks-panel', ['filter' => 'jwt:admin'], function ($routes) {
             $routes->get('empleados', 'Api\V1\WebhookEmpleadosAdminController::empleados');
             $routes->get('checadas',  'Api\V1\WebhookEmpleadosAdminController::checadas');
+            $routes->get('avisos',    'Api\V1\WebhookEmpleadosAdminController::avisos');
         });
         $routes->group('dispositivos', ['filter' => 'jwt:admin'], function ($routes) {
             $routes->get('alertas',      'Api\V1\DispositivosController::alertas');

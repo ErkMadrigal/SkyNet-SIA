@@ -75,6 +75,37 @@ class WebhookEmpleadosAdminController extends ResourceController
         return $this->respond(['status' => 'ok', 'data' => $rows, 'resumen' => $resumen, 'ultimo_aviso' => $ult->u ?? null]);
     }
 
+    /**
+     * GET webhooks-panel/avisos[?desde=AAAA-MM-DD HH:MM:SS]
+     * Lo que alimenta la campanita: nuevos del webhook, sin ubicación, con datos por completar, errores y checadas sin sede.
+     */
+    public function avisos()
+    {
+        $db  = \Config\Database::connect();
+        $mx  = new \DateTimeZone('America/Mexico_City');
+        $desde = (string)($this->request->getGet('desde') ?? '');
+        if (!preg_match('/^\d{4}-\d{2}-\d{2}( \d{2}:\d{2}:\d{2})?$/', $desde)) $desde = (new \DateTime('now', $mx))->modify('-24 hours')->format('Y-m-d H:i:s');
+
+        $n = fn(string $sql, array $p = []) => (function () use ($db, $sql, $p) {
+            try { return (int)($db->query($sql, $p)->getRow()->c ?? 0); } catch (\Throwable $e) { return 0; }
+        })();
+
+        // Empleados que dio de alta el webhook y siguen activos
+        $deWebhook = "e.is_deleted = 0 AND e.estatus = 1 AND e.id IN (SELECT id_empleado FROM webhook_empleados_log WHERE resultado = 'creado' AND id_empleado IS NOT NULL)";
+
+        $data = [
+            'nuevos'           => $n("SELECT COUNT(*) c FROM webhook_empleados_log WHERE resultado = 'creado' AND created_at >= ?", [$desde]),
+            'errores'          => $n("SELECT COUNT(*) c FROM webhook_empleados_log WHERE resultado = 'error' AND created_at >= ?", [$desde]),
+            'sin_ubicacion'    => $n("SELECT COUNT(*) c FROM empleados e WHERE {$deWebhook} AND (e.id_ubicacion_principal IS NULL OR e.id_ubicacion_principal = 0)"),
+            'info_por_llenar'  => $n("SELECT COUNT(*) c FROM empleados e WHERE {$deWebhook} AND (e.rfc = '' OR e.rfc IS NULL OR e.nss = '' OR e.nss IS NULL OR e.CP_fiscal = '00000' OR e.nombreEmergencia = '' OR e.telefonoEmergencia = '')"),
+            'sin_rostro'       => $n("SELECT COUNT(*) c FROM empleados e WHERE {$deWebhook} AND e.rostro_enrolado = 0"),
+            'checadas_sin_sede'=> $n("SELECT COUNT(*) c FROM checadas_gss_cola WHERE estado = 'sin_sede'"),
+            'checadas_rechazadas' => $n("SELECT COUNT(*) c FROM checadas_gss_cola WHERE estado = 'rechazada' AND created_at >= ?", [$desde]),
+            'desde'            => $desde,
+        ];
+        return $this->respond(['status' => 'ok', 'data' => $data]);
+    }
+
     public function checadas()
     {
         [$ini, $fin, $d, $h] = $this->rango();
