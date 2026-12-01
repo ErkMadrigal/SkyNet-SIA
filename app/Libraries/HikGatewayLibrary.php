@@ -1,0 +1,149 @@
+<?php
+
+namespace App\Libraries;
+
+/**
+ * Cliente del gateway ISUP de Hikvision. Manda comandos ISAPI a los equipos a través del gateway.
+ *
+ * .env:
+ *   HIKGW_URL            = https://IP-O-DOMINIO:PUERTO           (base del gateway)
+ *   HIKGW_AUTH           = Bearer xxxx  |  Basic base64  |  vacío  (valor completo del encabezado Authorization)
+ *   HIKGW_ISAPI_PATH     = /api/isapi/{device}{path}              (AJUSTAR con la pestaña "API Testing" del gateway)
+ *   HIKGW_DEVICES        = 001:Equipo 1,003:Asipona02,004:Asipona03,005:Asipona04
+ *   HIKGW_VERIFY_SSL     = false (si el gateway usa certificado propio)
+ *
+ * {device} = Device ID del gateway; {path} = ruta ISAPI del equipo (p. ej. /ISAPI/AccessControl/UserInfo/Search?format=json)
+ */
+class HikGatewayLibrary
+{
+    public static function configurado(): bool
+    {
+        return (string)env('HIKGW_URL', '') !== '';
+    }
+
+    /** @return array<int,array{id:string,nombre:string}> */
+    public static function equipos(): array
+    {
+        $out = [];
+        foreach (explode(',', (string)env('HIKGW_DEVICES', '')) as $p) {
+            $p = trim($p);
+            if ($p === '') continue;
+            [$id, $n] = array_pad(explode(':', $p, 2), 2, '');
+            $out[] = ['id' => trim($id), 'nombre' => trim($n) ?: trim($id)];
+        }
+        return $out;
+    }
+
+    private static function url(string $device, string $path): string
+    {
+        $tpl = (string)env('HIKGW_ISAPI_PATH', '/api/isapi/{device}{path}');
+        return rtrim((string)env('HIKGW_URL', ''), '/') . str_replace(['{device}', '{path}'], [rawurlencode($device), $path], $tpl);
+    }
+
+    /** @return array{status:int, body:string, json:?array} */
+    public static function isapi(string $device, string $method, string $path, $body = null, array $headers = []): array
+    {
+        $h = $headers;
+        $auth = (string)env('HIKGW_AUTH', '');
+        if ($auth !== '') $h[] = 'Authorization: ' . $auth;
+        $ch = curl_init(self::url($device, $path));
+        curl_setopt_array($ch, [
+            CURLOPT_CUSTOMREQUEST  => $method,
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_TIMEOUT        => 25,
+            CURLOPT_HTTPHEADER     => $h,
+            CURLOPT_SSL_VERIFYPEER => strtolower((string)env('HIKGW_VERIFY_SSL', 'true')) !== 'false',
+            CURLOPT_SSL_VERIFYHOST => strtolower((string)env('HIKGW_VERIFY_SSL', 'true')) !== 'false' ? 2 : 0,
+        ]);
+        if ($body !== null) curl_setopt($ch, CURLOPT_POSTFIELDS, $body);
+        $res = curl_exec($ch);
+        $st = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        $err = curl_error($ch);
+        curl_close($ch);
+        if ($res === false) throw new \RuntimeException('Gateway: ' . $err);
+        $j = json_decode($res, true);
+        return ['status' => $st, 'body' => $res, 'json' => is_array($j) ? $j : null];
+    }
+
+    private static function json(string $device, string $method, string $path, ?array $obj = null): array
+    {
+        return self::isapi($device, $method, $path, $obj !== null ? json_encode($obj) : null, ['Content-Type: application/json']);
+    }
+
+    /** Estado y datos del equipo (deviceInfo). */
+    public static function estado(string $device): array
+    {
+        try {
+            $r = self::isapi($device, 'GET', '/ISAPI/System/deviceInfo');
+            if ($r['status'] !== 200) return ['online' => false, 'error' => 'HTTP ' . $r['status']];
+            preg_match('/<model>(.*?)<\/model>/', $r['body'], $m);
+            preg_match('/<serialNumber>(.*?)<\/serialNumber>/', $r['body'], $s);
+            return ['online' => true, 'modelo' => $m[1] ?? null, 'serie' => $s[1] ?? null];
+        } catch (\Throwable $e) {
+            return ['online' => false, 'error' => $e->getMessage()];
+        }
+    }
+
+    /** Todas las personas registradas en el equipo. */
+    public static function personas(string $device): array
+    {
+        $out = []; $pos = 0;
+        for ($i = 0; $i < 200; $i++) {
+            $r = self::json($device, 'POST', '/ISAPI/AccessControl/UserInfo/Search?format=json',
+                ['UserInfoSearchCond' => ['searchID' => 'siag', 'searchResultPosition' => $pos, 'maxResults' => 30]]);
+            $s = $r['json']['UserInfoSearch'] ?? null;
+            if (!$s) throw new \RuntimeException('Respuesta inválida del equipo ' . $device . ' (HTTP ' . $r['status'] . ')');
+            $lista = $s['UserInfo'] ?? [];
+            foreach ($lista as $u) $out[] = $u;
+            $pos += count($lista);
+            if (!$lista || $pos >= (int)($s['totalMatches'] ?? 0)) break;
+        }
+        return $out;
+    }
+
+    public static function persona(string $device, string $no): ?array
+    {
+        $r = self::json($device, 'POST', '/ISAPI/AccessControl/UserInfo/Search?format=json',
+            ['UserInfoSearchCond' => ['searchID' => 'u' . $no, 'searchResultPosition' => 0, 'maxResults' => 1, 'EmployeeNoList' => [['employeeNo' => $no]]]]);
+        return $r['json']['UserInfoSearch']['UserInfo'][0] ?? null;
+    }
+
+    /** Foto del rostro (binario JPG) o null. */
+    public static function rostro(string $device, string $no): ?string
+    {
+        $r = self::json($device, 'POST', '/ISAPI/Intelligent/FDLib/FDSearch?format=json',
+            ['searchResultPosition' => 0, 'maxResults' => 1, 'faceLibType' => 'blackFD', 'FDID' => '1', 'FPID' => $no]);
+        $url = $r['json']['MatchList'][0]['faceURL'] ?? null;
+        if (!$url) return null;
+        $p = parse_url($url);
+        $img = self::isapi($device, 'GET', ($p['path'] ?? '') . (isset($p['query']) ? '?' . $p['query'] : ''));
+        return $img['status'] === 200 ? $img['body'] : null;
+    }
+
+    /** Alta/actualización de la persona y su rostro en un equipo. */
+    public static function subir(string $device, array $u, ?string $foto): string
+    {
+        $no = (string)$u['employeeNo'];
+        $info = [
+            'employeeNo' => $no,
+            'name'       => $u['name'] ?? $no,
+            'userType'   => $u['userType'] ?? 'normal',
+            'Valid'      => $u['Valid'] ?? ['enable' => true, 'beginTime' => '2020-01-01T00:00:00', 'endTime' => '2037-12-31T23:59:59'],
+            'doorRight'  => $u['doorRight'] ?? '1',
+            'RightPlan'  => $u['RightPlan'] ?? [['doorNo' => 1, 'planTemplateNo' => '1']],
+        ];
+        $r = self::json($device, 'PUT', '/ISAPI/AccessControl/UserInfo/SetUp?format=json', ['UserInfo' => $info]);
+        if ($r['status'] !== 200) $r = self::json($device, 'POST', '/ISAPI/AccessControl/UserInfo/Record?format=json', ['UserInfo' => $info]);
+        if ($r['status'] !== 200) throw new \RuntimeException('alta: HTTP ' . $r['status'] . ' ' . substr($r['body'], 0, 150));
+        if (!$foto) return 'sin rostro';
+
+        $b = '----siag' . bin2hex(random_bytes(8));
+        $meta = json_encode(['faceLibType' => 'blackFD', 'FDID' => '1', 'FPID' => $no]);
+        $body = "--$b\r\nContent-Disposition: form-data; name=\"FaceDataRecord\"\r\nContent-Type: application/json\r\n\r\n$meta\r\n"
+              . "--$b\r\nContent-Disposition: form-data; name=\"FaceImage\"; filename=\"f.jpg\"\r\nContent-Type: image/jpeg\r\n\r\n"
+              . $foto . "\r\n--$b--\r\n";
+        $f = self::isapi($device, 'POST', '/ISAPI/Intelligent/FDLib/FaceDataRecord?format=json', $body, ['Content-Type: multipart/form-data; boundary=' . $b]);
+        if ($f['status'] !== 200) throw new \RuntimeException('rostro: HTTP ' . $f['status'] . ' ' . substr($f['body'], 0, 150));
+        return 'ok';
+    }
+}

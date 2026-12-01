@@ -225,6 +225,9 @@ $routes->group('api', function ($routes) {
             $routes->post('asignar-masivo', 'Api\V1\LectorBiometricoController::asignarMasivo');
         });
         $routes->group('biometricos', ['filter' => 'jwt:admin'], function ($routes) {
+            $routes->get('gw/equipos',     'Api\V1\BiometricosGatewayController::equipos');
+            $routes->get('gw/personas',    'Api\V1\BiometricosGatewayController::personas');
+            $routes->post('gw/pasar',      'Api\V1\BiometricosGatewayController::pasar');
             $routes->get('equipos',        'Api\V1\BiometricosController::equipos');
             $routes->post('equipos',       'Api\V1\BiometricosController::crear');
             $routes->put('equipos/(:num)', 'Api\V1\BiometricosController::actualizar/$1');
