@@ -51,12 +51,13 @@ class BiometricosGatewayController extends ResourceController
         $hasta = new \DateTime('now', $tz);
         $desde = (clone $hasta)->modify("-{$horas} hours");
         $db = \Config\Database::connect();
-        $nuevas = 0; $leidas = 0; $errores = [];
+        $nuevas = 0; $leidas = 0; $errores = []; $detalle = [];
 
         foreach (GW::equipos() as $eq) {
             try {
-                if (empty(GW::estado($eq['id'])['online'])) continue;
-                foreach (GW::eventos($eq['id'], $desde->format('Y-m-d\TH:i:sP'), $hasta->format('Y-m-d\TH:i:sP')) as $e) {
+                $evs = GW::eventos($eq['id'], $desde->format('Y-m-d\TH:i:sP'), $hasta->format('Y-m-d\TH:i:sP'));
+                $detalle[$eq['nombre']] = count($evs);
+                foreach ($evs as $e) {
                     $leidas++;
                     $no = trim((string)$e['employeeNoString']);
                     try { $d = new \DateTime((string)$e['time']); $d->setTimezone($tz); } catch (\Throwable $x) { continue; }
@@ -88,10 +89,10 @@ class BiometricosGatewayController extends ResourceController
                     }
                     if ($ins) $nuevas++;
                 }
-            } catch (\Throwable $x) { $errores[] = $eq['nombre'] . ': ' . $x->getMessage(); }
+            } catch (\Throwable $x) { $errores[] = $eq['nombre'] . ': ' . $x->getMessage(); $detalle[$eq['nombre']] = 'error'; }
         }
         if ($nuevas > 0) { try { \App\Libraries\ChecadasGssLibrary::tiempoReal(); } catch (\Throwable $x) {} }
-        return $this->respond(['status' => 'ok', 'leidas' => $leidas, 'nuevas' => $nuevas, 'errores' => $errores]);
+        return $this->respond(['status' => 'ok', 'leidas' => $leidas, 'nuevas' => $nuevas, 'por_equipo' => $detalle, 'errores' => $errores]);
     }
 
     public function equipos()
