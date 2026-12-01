@@ -118,3 +118,6 @@ X-API-KEY: {{webhook_key}}
 ### Rango de fechas (máx. 93 días)
 GET {{base}}/webhooks/empleados/asistencias?numero=031669&periodo=rango&desde=2026-11-01&hasta=2026-11-15
 X-API-KEY: {{webhook_key}}
+
+### Rango de fechas (máx. 93 días)
+

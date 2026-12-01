@@ -113,6 +113,15 @@ class MantenimientoController extends ResourceController
         return $this->respond(['status' => $r['error'] ? 'error' : 'ok', 'simulacion' => $simular] + $r);
     }
 
+    /** GET /api/v1/mantenimiento/gss-enviar-coordenadas?key=XXXX&simular=1&limite=50 — sube a Grupo SS la coordenada de cada servicio ya cruzado (con gss_site_id). */
+    public function enviarCoordenadasGss()
+    {
+        if ($this->sinCronKey()) return $this->respond(['status' => 'error', 'message' => 'No autorizado'], 403);
+        $simular = $this->request->getGet('simular') !== '0';
+        $r = \App\Libraries\ChecadasGssLibrary::enviarCoordenadas($simular, (int)($this->request->getGet('limite') ?? 50));
+        return $this->respond(['status' => $r['errores'] ? 'error' : 'ok', 'simulacion' => $simular] + $r);
+    }
+
     /** GET /api/v1/mantenimiento/gss-resumen?key=XXXX — cómo va la cola de checadas. */
     public function resumenGss()
     {

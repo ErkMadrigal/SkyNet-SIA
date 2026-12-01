@@ -24,6 +24,8 @@ class ChecadasGssLibrary
         return [
             'url'   => rtrim((string)env('GSS_API_URL', ''), '/'),
             'key'   => (string)env('GSS_CHECADAS_KEY', ''),
+            // Llave de la API de coordenadas/sedes (distinta de la de checadas). Si no se define, se usa la de checadas.
+            'key_coord' => (string)(env('GSS_COORDENADAS_KEY', '') ?: env('GSS_CHECADAS_KEY', '')),
             'desde' => (string)env('GSS_CHECADAS_DESDE', ''),
         ];
     }
@@ -162,6 +164,11 @@ class ChecadasGssLibrary
             foreach ($rows as $r) {
                 $lat = is_numeric($r['latitud']) ? (float)$r['latitud'] : (is_numeric($r['s_lat']) ? (float)$r['s_lat'] : null);
                 $lng = is_numeric($r['longitud']) ? (float)$r['longitud'] : (is_numeric($r['s_lng']) ? (float)$r['s_lng'] : null);
+                // CURP y nombre son obligatorios para Grupo SS: sin ellos no se manda (se rechazaría sin remedio)
+                if (strlen(trim((string)$r['curp'])) !== 18 || trim((string)$r['nombre_completo']) === '') {
+                    $db->query("UPDATE checadas_gss_cola SET estado='rechazada', ultimo_error='Empleado sin CURP válida o sin nombre' WHERE id = ?", [$r['id']]);
+                    $rechazadas++; continue;
+                }
                 if (empty($r['gss_site_id'])) {
                     // sin sede: se deja 'sin_sede' y se vuelve a intentar en 30 min (cuando ya la mapeen)
                     $db->query("UPDATE checadas_gss_cola SET estado='sin_sede', proximo_intento = DATE_ADD(NOW(), INTERVAL 30 MINUTE),
@@ -264,17 +271,19 @@ class ChecadasGssLibrary
     {
         $c = self::cfg();
         $db = \Config\Database::connect();
-        $out = ['revisados' => 0, 'mapeados' => 0, 'sin_coincidencia' => [], 'ambiguos' => [], 'error' => null, 'detalle' => []];
-        if ($c['url'] === '' || $c['key'] === '') { $out['error'] = 'Falta GSS_API_URL o GSS_CHECADAS_KEY'; return $out; }
+        $out = ['revisados' => 0, 'mapeados' => 0, 'sin_coincidencia' => [], 'ambiguos' => [], 'descartados_por_distancia' => [], 'sin_verificar' => [], 'error' => null, 'detalle' => []];
+        if ($c['url'] === '' || $c['key_coord'] === '') { $out['error'] = 'Falta GSS_API_URL o GSS_COORDENADAS_KEY'; return $out; }
 
         $servs = $db->query("SELECT id, servicio, latitud, longitud FROM servicios
                              WHERE estatus = 1 AND (gss_site_id IS NULL OR gss_site_id = '') AND CHAR_LENGTH(servicio) >= 3
-                             ORDER BY id LIMIT " . max(1, min(250, $limite)))->getResultArray();
+                             ORDER BY (id IN (SELECT DISTINCT id_ubicacion FROM checadas_gss_cola WHERE estado = 'sin_sede' AND id_ubicacion IS NOT NULL)) DESC, id
+                             LIMIT " . max(1, min(250, $limite)))->getResultArray();
+        @set_time_limit(120);
         foreach ($servs as $s) {
             $out['revisados']++;
             $ch = curl_init($c['url'] . '/api/external/v1/sites?limit=20&q=' . rawurlencode($s['servicio']));
             curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 10, CURLOPT_PROTOCOLS => CURLPROTO_HTTPS,
-                CURLOPT_HTTPHEADER => ['X-Api-Key: ' . $c['key']]]);
+                CURLOPT_HTTPHEADER => ['X-Api-Key: ' . $c['key_coord']]]);
             $resp = curl_exec($ch); $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE); curl_close($ch);
             if ($code !== 200) { $out['error'] = "HTTP {$code} al buscar sedes"; break; }
             $j = json_decode((string)$resp, true);
@@ -282,14 +291,18 @@ class ChecadasGssLibrary
             if (count($sitios) === 0) { $out['sin_coincidencia'][] = $s['id'] . ' ' . $s['servicio']; usleep(220000); continue; }
             if (count($sitios) > 1)  { $out['ambiguos'][] = $s['id'] . ' ' . $s['servicio']; usleep(220000); continue; }
 
+            // Mismo nombre no basta (hay sedes de otros clientes con el mismo nombre): el punto más cercano debe
+            // estar a ≤ 500 m de las coordenadas del servicio. Sin coordenadas de alguno de los dos lados no se puede verificar.
             $site = $sitios[0]; $pid = null; $best = null;
-            foreach (($site['coordinates'] ?? []) as $p) {
-                if (is_numeric($s['latitud']) && is_numeric($s['longitud'])) {
-                    $d = ($p['latitude'] - (float)$s['latitud']) ** 2 + ($p['longitude'] - (float)$s['longitud']) ** 2;
-                    if ($best === null || $d < $best) { $best = $d; $pid = $p['id']; }
-                } elseif ($pid === null) { $pid = $p['id']; }
+            if (is_numeric($s['latitud']) && is_numeric($s['longitud'])) {
+                foreach (($site['coordinates'] ?? []) as $p) {
+                    $km = self::km((float)$s['latitud'], (float)$s['longitud'], (float)$p['latitude'], (float)$p['longitude']);
+                    if ($best === null || $km < $best) { $best = $km; $pid = $p['id']; }
+                }
             }
-            $out['detalle'][] = "{$s['id']} {$s['servicio']} → {$site['code']}";
+            if ($best === null) { $out['sin_verificar'][] = "{$s['id']} {$s['servicio']} → {$site['code']} (sin coordenadas para comparar)"; usleep(220000); continue; }
+            if ($best > 0.5)    { $out['descartados_por_distancia'][] = "{$s['id']} {$s['servicio']} → {$site['code']} (a " . round($best, 1) . ' km)'; usleep(220000); continue; }
+            $out['detalle'][] = "{$s['id']} {$s['servicio']} → {$site['code']} (a " . round($best * 1000) . ' m)';
             if (!$simular) {
                 $db->query('UPDATE servicios SET gss_site_id = ?, gss_point_id = ? WHERE id = ?', [$site['id'], $pid, $s['id']]);
             }
@@ -297,6 +310,63 @@ class ChecadasGssLibrary
             usleep(220000);   // ≤ 300 por minuto
         }
         return $out;
+    }
+
+    /**
+     * Manda a Grupo SS las coordenadas de cada servicio YA cruzado (con gss_site_id) que aún no tiene gss_point_id:
+     * PUT /sites/{siteId}/coordinates con un punto {name: servicio, latitude, longitude}. Con la respuesta guarda el
+     * id del punto en servicios.gss_point_id (lo necesita el webhook de checadas). Con $simular no manda ni guarda.
+     * @return array
+     */
+    public static function enviarCoordenadas(bool $simular = true, int $limite = 50): array
+    {
+        $c = self::cfg();
+        $db = \Config\Database::connect();
+        $out = ['revisados' => 0, 'enviados' => 0, 'sin_coordenadas' => [], 'errores' => [], 'detalle' => []];
+        if ($c['url'] === '' || $c['key_coord'] === '') { $out['errores'][] = 'Falta GSS_API_URL o GSS_COORDENADAS_KEY'; return $out; }
+        @set_time_limit(120);
+
+        $rows = $db->query("SELECT id, servicio, latitud, longitud, gss_site_id FROM servicios
+                            WHERE estatus = 1 AND gss_site_id IS NOT NULL AND gss_site_id <> '' AND (gss_point_id IS NULL OR gss_point_id = '')
+                            ORDER BY id LIMIT " . max(1, min(200, $limite)))->getResultArray();
+        foreach ($rows as $s) {
+            $out['revisados']++;
+            if (!is_numeric($s['latitud']) || !is_numeric($s['longitud']) || abs((float)$s['latitud']) > 90 || abs((float)$s['longitud']) > 180) {
+                $out['sin_coordenadas'][] = $s['id'] . ' ' . $s['servicio']; continue;
+            }
+            $lat = round((float)$s['latitud'], 6); $lng = round((float)$s['longitud'], 6);
+            if ($simular) { $out['detalle'][] = "{$s['id']} {$s['servicio']} → sede {$s['gss_site_id']} ({$lat}, {$lng})"; $out['enviados']++; continue; }
+
+            $ch = curl_init($c['url'] . '/api/external/v1/sites/' . rawurlencode($s['gss_site_id']) . '/coordinates');
+            curl_setopt_array($ch, [
+                CURLOPT_CUSTOMREQUEST => 'PUT', CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 10, CURLOPT_PROTOCOLS => CURLPROTO_HTTPS,
+                CURLOPT_HTTPHEADER => ['Content-Type: application/json', 'X-Api-Key: ' . $c['key_coord']],
+                CURLOPT_POSTFIELDS => json_encode(['points' => [['name' => mb_substr((string)$s['servicio'], 0, 255), 'latitude' => $lat, 'longitude' => $lng]]], JSON_UNESCAPED_UNICODE),
+            ]);
+            $resp = curl_exec($ch); $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE); curl_close($ch);
+            $j = json_decode((string)$resp, true);
+            if ($code === 429) { $out['errores'][] = 'HTTP 429: se pasó el límite, vuelve a correrlo en 1 minuto'; break; }
+            if ($code !== 200 || !is_array($j)) {
+                $out['errores'][] = "{$s['id']} {$s['servicio']}: HTTP {$code} " . ($j['errorCode'] ?? '') . ' ' . ($j['message'] ?? ''); usleep(220000); continue;
+            }
+            // El punto recién guardado es el que trae las mismas coordenadas (6 decimales)
+            $pid = null;
+            foreach (($j['data']['coordinates'] ?? []) as $p) {
+                if (abs($p['latitude'] - $lat) < 0.0000011 && abs($p['longitude'] - $lng) < 0.0000011) { $pid = $p['id']; break; }
+            }
+            if ($pid) { $db->query('UPDATE servicios SET gss_point_id = ? WHERE id = ?', [$pid, $s['id']]); $out['enviados']++; $out['detalle'][] = "{$s['id']} {$s['servicio']} → punto {$pid}"; }
+            else { $out['errores'][] = "{$s['id']} {$s['servicio']}: se envió pero no se encontró el punto en la respuesta"; }
+            usleep(220000);   // ≤ 300 por minuto
+        }
+        return $out;
+    }
+
+    /** Distancia en km entre dos coordenadas (haversine). */
+    private static function km(float $la1, float $lo1, float $la2, float $lo2): float
+    {
+        $r = 6371.0; $dLa = deg2rad($la2 - $la1); $dLo = deg2rad($lo2 - $lo1);
+        $a = sin($dLa / 2) ** 2 + cos(deg2rad($la1)) * cos(deg2rad($la2)) * sin($dLo / 2) ** 2;
+        return 2 * $r * asin(min(1, sqrt($a)));
     }
 
     public static function resumen(): array
