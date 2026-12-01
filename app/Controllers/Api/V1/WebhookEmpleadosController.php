@@ -509,6 +509,15 @@ class WebhookEmpleadosController extends ResourceController
         ];
     }
 
+    /** Para la bitácora: si "foto" viene en base64 solo se anota su tamaño (un link sí se conserva). */
+    private function sinFoto(array $it): array
+    {
+        if (isset($it['foto']) && is_string($it['foto']) && !preg_match('#^https?://#i', $it['foto']) && strlen($it['foto']) > 200) {
+            $it['foto'] = '[base64 ' . strlen($it['foto']) . ' caracteres]';
+        }
+        return $it;
+    }
+
     private function bitacora($db, string $ip, array $it, array $r): void
     {
         try {
@@ -517,7 +526,7 @@ class WebhookEmpleadosController extends ResourceController
                 'id_externo' => isset($it['id_externo']) ? mb_substr((string)$it['id_externo'], 0, 60) : null,
                 'curp' => isset($it['curp']) ? mb_substr((string)$it['curp'], 0, 20) : null,
                 'resultado' => $r['resultado'], 'id_empleado' => $r['id'] ?? null,
-                'mensaje' => $r['mensaje'] ?? null, 'payload' => json_encode($it, JSON_UNESCAPED_UNICODE),
+                'mensaje' => $r['mensaje'] ?? null, 'payload' => json_encode($this->sinFoto($it), JSON_UNESCAPED_UNICODE),
                 'created_at' => date('Y-m-d H:i:s'),
             ]);
         } catch (\Throwable $e) { /* bitácora aún sin migrar: no se pierde el aviso */ }

@@ -95,10 +95,10 @@ $routes->group('api', function ($routes) {
 
 
         $routes->group('importacion-masiva', ['filter' => ['jwt', 'importClave']], function ($routes) {
-            $routes->post('empleados',            'Api\V1\ImportacionMasivaController::empleados');
+            $routes->post('empleados',            'Api\V1\ImportacionMasivaController::empleados', ['filter' => 'bloqueoEmpleados']);
             $routes->post('ubicaciones',          'Api\V1\ImportacionMasivaController::ubicaciones');
-            $routes->post('altas-xlsx',           'Api\V1\ImportacionMasivaController::altasXlsx');
-            $routes->post('altas-xlsx/confirmar', 'Api\V1\ImportacionMasivaController::confirmarLote');
+            $routes->post('altas-xlsx',           'Api\V1\ImportacionMasivaController::altasXlsx', ['filter' => 'bloqueoEmpleados']);
+            $routes->post('altas-xlsx/confirmar', 'Api\V1\ImportacionMasivaController::confirmarLote', ['filter' => 'bloqueoEmpleados']);
             $routes->post('altas-xlsx/rollback',  'Api\V1\ImportacionMasivaController::rollbackLote');
         });
 
@@ -149,9 +149,9 @@ $routes->group('api', function ($routes) {
         // Alta de empleados desde el kiosko (público; solo jefes de turno vía id_operador)
         $routes->group('empleados-kiosko', function ($routes) {
             $routes->get('catalogos', 'Api\V1\EmpleadosKioskoController::catalogos');
-            $routes->post('/',        'Api\V1\EmpleadosKioskoController::crearKiosko');
+            $routes->post('/',        'Api\V1\EmpleadosKioskoController::crearKiosko', ['filter' => 'bloqueoEmpleados']);
             $routes->get('(:num)',    'Api\V1\EmpleadosKioskoController::detalle/$1');
-            $routes->post('(:num)/actualizar', 'Api\V1\EmpleadosKioskoController::actualizarKiosko/$1');
+            $routes->post('(:num)/actualizar', 'Api\V1\EmpleadosKioskoController::actualizarKiosko/$1', ['filter' => 'bloqueoEmpleados']);
         });
 
         // Expediente digital desde el kiosko (público; queda pendiente de aprobación)
@@ -226,6 +226,11 @@ $routes->group('api', function ($routes) {
             $routes->get('asistencia',     'Api\V1\BiometricosController::asistencia');
             $routes->get('empleado/(:num)', 'Api\V1\BiometricosController::deEmpleado/$1');
         });
+        // Panel: qué entra y sale por los webhooks (altas de Grupo SS y checadas enviadas)
+        $routes->group('webhooks-panel', ['filter' => 'jwt:admin'], function ($routes) {
+            $routes->get('empleados', 'Api\V1\WebhookEmpleadosAdminController::empleados');
+            $routes->get('checadas',  'Api\V1\WebhookEmpleadosAdminController::checadas');
+        });
         $routes->group('dispositivos', ['filter' => 'jwt:admin'], function ($routes) {
             $routes->get('alertas',      'Api\V1\DispositivosController::alertas');
             $routes->get('versiones',    'Api\V1\DispositivosController::versiones');
@@ -275,19 +280,19 @@ $routes->group('api', function ($routes) {
             $routes->get('nomina/(:num)', 'Api\V1\EmpleadosController::nomina/$1');
             $routes->get('(:num)',        'Api\V1\EmpleadosController::show/$1');
 
-            $routes->post('/',            'Api\V1\EmpleadosController::create');
+            $routes->post('/',            'Api\V1\EmpleadosController::create', ['filter' => 'bloqueoEmpleados']);
 
-            $routes->post('masivo',       'Api\V1\EmpleadosController::masivo', ['filter' => 'importClave']);
+            $routes->post('masivo',       'Api\V1\EmpleadosController::masivo', ['filter' => ['importClave', 'bloqueoEmpleados']]);
 
-            $routes->put('(:num)',        'Api\V1\EmpleadosController::update/$1');
-            $routes->post('(:num)/foto',  'Api\V1\EmpleadosController::subirFotoPerfil/$1');
+            $routes->put('(:num)',        'Api\V1\EmpleadosController::update/$1', ['filter' => 'bloqueoEmpleados']);
+            $routes->post('(:num)/foto',  'Api\V1\EmpleadosController::subirFotoPerfil/$1', ['filter' => 'bloqueoEmpleados']);
 
-            $routes->post('baja-masiva',        'Api\V1\EmpleadosController::bajaMasiva', ['filter' => ['jwt:admin', 'importClave']]);
-            $routes->post('(:num)/baja',        'Api\V1\EmpleadosController::baja/$1',       ['filter' => 'jwt:admin']);
-            $routes->post('(:num)/baja-accion', 'Api\V1\EmpleadosController::bajaAccion/$1', ['filter' => 'jwt:admin']);
+            $routes->post('baja-masiva',        'Api\V1\EmpleadosController::bajaMasiva', ['filter' => ['jwt:admin', 'importClave', 'bloqueoEmpleados']]);
+            $routes->post('(:num)/baja',        'Api\V1\EmpleadosController::baja/$1',       ['filter' => ['jwt:admin', 'bloqueoEmpleados']]);
+            $routes->post('(:num)/baja-accion', 'Api\V1\EmpleadosController::bajaAccion/$1', ['filter' => ['jwt:admin', 'bloqueoEmpleados']]);
 
-            $routes->post('masivo-directo', 'Api\V1\EmpleadosController::masivoDirecto', ['filter' => ['jwt', 'importClave']]);
-            $routes->post('actualizar-masivo-dinamico', 'Api\V1\EmpleadosController::actualizarMasivoDinamico', ['filter' => ['jwt', 'importClave']]);
+            $routes->post('masivo-directo', 'Api\V1\EmpleadosController::masivoDirecto', ['filter' => ['jwt', 'importClave', 'bloqueoEmpleados']]);
+            $routes->post('actualizar-masivo-dinamico', 'Api\V1\EmpleadosController::actualizarMasivoDinamico', ['filter' => ['jwt', 'importClave', 'bloqueoEmpleados']]);
 
         });
 

@@ -27,6 +27,7 @@ class Filters extends BaseConfig
         'cors'          => \App\Filters\CorsFilter::class,
         'consultaKey'   => \App\Filters\ConsultaKeyFilter::class,
         'importClave' => \App\Filters\ImportacionMasivaFilter::class,
+        'bloqueoEmpleados' => \App\Filters\BloqueoEmpleadosFilter::class,
 
 
 
