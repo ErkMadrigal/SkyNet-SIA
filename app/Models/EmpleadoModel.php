@@ -74,8 +74,9 @@ class EmpleadoModel extends Model
     public function getConCatalogos(int $id): array
     {
         $data = $this->db->table('empleados e')
-            ->select('e.*, CONCAT(e.nombre," ",e.paterno," ",e.materno) AS nombreCompleto, s.servicio AS ubicacion_principal')
-            ->join('servicios s', 'e.id_ubicacion_principal = s.id', 'left')  // ← esto
+            ->select('e.*, CONCAT(e.nombre," ",e.paterno," ",e.materno) AS nombreCompleto, s.servicio AS ubicacion_principal, mt.valor AS turno_nombre')
+            ->join('servicios s', 'e.id_ubicacion_principal = s.id', 'left')
+            ->join('multicatalogo mt', 'e.id_turno = mt.id', 'left')
             ->where('e.id', $id)
             ->get()->getRowArray();
 

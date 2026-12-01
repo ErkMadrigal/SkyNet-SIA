@@ -286,7 +286,7 @@ $routes->group('api', function ($routes) {
             $routes->post('masivo',       'Api\V1\EmpleadosController::masivo', ['filter' => ['importClave', 'bloqueoEmpleados']]);
 
             $routes->put('(:num)',        'Api\V1\EmpleadosController::update/$1', ['filter' => 'bloqueoEmpleados']);
-            $routes->post('(:num)/foto',  'Api\V1\EmpleadosController::subirFotoPerfil/$1', ['filter' => 'bloqueoEmpleados']);
+            $routes->post('(:num)/foto',  'Api\V1\EmpleadosController::subirFotoPerfil/$1');   // la foto sí se puede cambiar
 
             $routes->post('baja-masiva',        'Api\V1\EmpleadosController::bajaMasiva', ['filter' => ['jwt:admin', 'importClave', 'bloqueoEmpleados']]);
             $routes->post('(:num)/baja',        'Api\V1\EmpleadosController::baja/$1',       ['filter' => ['jwt:admin', 'bloqueoEmpleados']]);
