@@ -8,7 +8,9 @@ namespace App\Libraries;
  * .env:
  *   HIKGW_URL            = https://IP-O-DOMINIO:PUERTO           (base del gateway)
  *   HIKGW_AUTH           = Bearer xxxx  |  Basic base64  |  vacío  (valor completo del encabezado Authorization)
- *   HIKGW_ISAPI_PATH     = /api/isapi/{device}{path}              (AJUSTAR con la pestaña "API Testing" del gateway)
+ *   HIKGW_USER / HIKGW_PASS = usuario y clave del Device Gateway (Digest/Basic)
+ *   HIKGW_DEVINDEX_PARAM = devIndex   (parámetro que identifica el equipo; vacío = usar HIKGW_ISAPI_PATH)
+ *   HIKGW_ISAPI_PATH     = /api/isapi/{device}{path}              (solo si HIKGW_DEVINDEX_PARAM va vacío)
  *   HIKGW_DEVICES        = 001:Equipo 1,003:Asipona02,004:Asipona03,005:Asipona04
  *   HIKGW_VERIFY_SSL     = false (si el gateway usa certificado propio)
  *
@@ -36,8 +38,14 @@ class HikGatewayLibrary
 
     private static function url(string $device, string $path): string
     {
+        $base = rtrim((string)env('HIKGW_URL', ''), '/');
+        // Modo Device Gateway: ruta ISAPI normal + ?devIndex=<id del equipo>
+        $param = (string)env('HIKGW_DEVINDEX_PARAM', 'devIndex');
+        if ($param !== '') {
+            return $base . $path . (strpos($path, '?') === false ? '?' : '&') . $param . '=' . rawurlencode($device);
+        }
         $tpl = (string)env('HIKGW_ISAPI_PATH', '/api/isapi/{device}{path}');
-        return rtrim((string)env('HIKGW_URL', ''), '/') . str_replace(['{device}', '{path}'], [rawurlencode($device), $path], $tpl);
+        return $base . str_replace(['{device}', '{path}'], [rawurlencode($device), $path], $tpl);
     }
 
     /** @return array{status:int, body:string, json:?array} */
@@ -56,6 +64,11 @@ class HikGatewayLibrary
             CURLOPT_SSL_VERIFYHOST => strtolower((string)env('HIKGW_VERIFY_SSL', 'true')) !== 'false' ? 2 : 0,
         ]);
         if ($body !== null) curl_setopt($ch, CURLOPT_POSTFIELDS, $body);
+        $user = (string)env('HIKGW_USER', '');
+        if ($user !== '') {
+            curl_setopt($ch, CURLOPT_HTTPAUTH, CURLAUTH_ANY);   // Digest o Basic, según pida el gateway
+            curl_setopt($ch, CURLOPT_USERPWD, $user . ':' . (string)env('HIKGW_PASS', ''));
+        }
         $res = curl_exec($ch);
         $st = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
         $err = curl_error($ch);
