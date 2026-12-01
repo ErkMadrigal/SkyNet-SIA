@@ -17,7 +17,8 @@ class AppPermisosController extends ResourceController
 {
     protected $format = 'json';
 
-    public const CLAVES = ['incidencias', 'alta_empleado', 'empleados', 'ticket', 'camaras', 'dispositivo'];
+    // 'alta_empleado' ya no existe (las altas llegan por Grupo SS); 'empleados' = solo enrolar rostro.
+    public const CLAVES = ['incidencias', 'aprobar_incidencias', 'quien_checo', 'alta_usuario', 'empleados', 'ticket', 'camaras', 'dispositivo'];
 
     /** Lee los permisos (array de claves válidas). Tolera que la tabla aún no exista. */
     public static function leer(int $idEmpleado): array

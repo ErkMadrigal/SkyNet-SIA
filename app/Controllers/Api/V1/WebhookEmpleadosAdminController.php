@@ -86,6 +86,11 @@ class WebhookEmpleadosAdminController extends ResourceController
         $desde = (string)($this->request->getGet('desde') ?? '');
         if (!preg_match('/^\d{4}-\d{2}-\d{2}( \d{2}:\d{2}:\d{2})?$/', $desde)) $desde = (new \DateTime('now', $mx))->modify('-24 hours')->format('Y-m-d H:i:s');
 
+        // La campanita pregunta cada 2 min por usuario: se reutiliza el cálculo 60 s para no cargar la base
+        $claveCache = 'avisos_gss_' . md5(substr($desde, 0, 15));
+        try { $hit = cache($claveCache); } catch (\Throwable $e) { $hit = null; }
+        if (is_array($hit)) return $this->respond(['status' => 'ok', 'data' => $hit]);
+
         $n = fn(string $sql, array $p = []) => (function () use ($db, $sql, $p) {
             try { return (int)($db->query($sql, $p)->getRow()->c ?? 0); } catch (\Throwable $e) { return 0; }
         })();
@@ -104,6 +109,7 @@ class WebhookEmpleadosAdminController extends ResourceController
             'checadas_rechazadas' => $n("SELECT COUNT(*) c FROM checadas_gss_cola WHERE estado = 'rechazada' AND created_at >= ?", [$desde]),
             'desde'            => $desde,
         ];
+        try { cache()->save($claveCache, $data, 60); } catch (\Throwable $e) { /* sin caché: se calcula siempre */ }
         return $this->respond(['status' => 'ok', 'data' => $data]);
     }
 

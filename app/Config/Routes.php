@@ -165,7 +165,12 @@ $routes->group('api', function ($routes) {
             $routes->get('motivos',   'Api\V1\IncidenciasKioskoController::motivos');
             $routes->get('servicios', 'Api\V1\IncidenciasKioskoController::servicios');
             $routes->post('/',        'Api\V1\IncidenciasKioskoController::crearKiosko');
+            $routes->get('pendientes',          'Api\V1\KioskoGestionController::pendientes');
+            $routes->post('(:num)/resolver',    'Api\V1\KioskoGestionController::resolver/$1');
         });
+
+        // Alta de usuario del sistema desde el kiosko (permiso alta_usuario)
+        $routes->post('usuarios-kiosko', 'Api\V1\KioskoGestionController::crearUsuario');
 
         $routes->group('biometrico', function ($routes) {
             $routes->post('buscar',   'Api\V1\BiometricoController::buscar');
@@ -174,6 +179,7 @@ $routes->group('api', function ($routes) {
             $routes->get('estado/(:num)', 'Api\V1\BiometricoController::estado/$1');
             $routes->get('semana/(:num)', 'Api\V1\BiometricoController::semana/$1');
             $routes->get('permisos-app/(:num)', 'Api\V1\AppPermisosController::publico/$1');
+            $routes->get('quien-checo',         'Api\V1\KioskoGestionController::quienChecoKiosko');   // quién ya checó en la ubicación
 
             $routes->get('sync',        'Api\V1\BiometricoController::sync');
             $routes->get('buscar-sync', 'Api\V1\BiometricoController::buscarSync');
@@ -248,6 +254,7 @@ $routes->group('api', function ($routes) {
             $routes->post('qr/generar', 'Api\V1\BiometricoController::qrGenerar');
             $routes->post('qr/usar',    'Api\V1\BiometricoController::qrUsar');
             $routes->get('registros',   'Api\V1\BiometricoController::registros');
+            $routes->get('ubicacion-checadas', 'Api\V1\KioskoGestionController::quienChecoPanel');   // panel: quién ya checó en una ubicación
             $routes->get('registros/exportar-xlsx', 'Api\V1\BiometricoController::exportarXlsx');
         });
 
@@ -354,7 +361,9 @@ $routes->group('api', function ($routes) {
         $routes->group('incidencias', ['filter' => 'jwt'], function ($routes) {
             $routes->get('/',               'Api\V1\IncidenciasController::index');
             $routes->post('/',              'Api\V1\IncidenciasController::create');
-            $routes->post('(:num)/aprobar', 'Api\V1\IncidenciasController::aprobar/$1', ['filter' => 'jwt:admin']);
+            $routes->get('puede-aprobar',   'Api\V1\IncidenciasController::puedeAprobarMe');
+            // Aprueba un admin o quien tenga el permiso de app "aprobar_incidencias" (se valida en el controlador)
+            $routes->post('(:num)/aprobar', 'Api\V1\IncidenciasController::aprobar/$1');
         });
 
         /* ─────────────────────────────────────────────────

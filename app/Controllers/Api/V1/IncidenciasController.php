@@ -96,6 +96,9 @@ class IncidenciasController extends ResourceController
     public function aprobar($id = null): mixed
     {
         $actor     = $this->request->jwtUser;
+        if (!$this->puedeAprobar($actor)) {
+            return $this->respond(['status' => 'error', 'message' => 'No tienes permiso para aprobar incidencias'], 403);
+        }
         $tipo      = (int)($this->request->getVar('tipo') ?? 0);
         $comentario = $this->request->getVar('comentario');
 
@@ -115,6 +118,27 @@ class IncidenciasController extends ResourceController
         );
 
         return $this->respond($res);
+    }
+
+    /** GET /api/v1/incidencias/puede-aprobar → { puede: bool } (para mostrar u ocultar botones en el panel) */
+    public function puedeAprobarMe(): mixed
+    {
+        return $this->respond(['status' => 'ok', 'puede' => $this->puedeAprobar($this->request->jwtUser)]);
+    }
+
+    /** Admin (nivel 1-2) o usuario ligado a un empleado con el permiso de app "aprobar_incidencias". */
+    protected function puedeAprobar($actor): bool
+    {
+        if ((int)($actor->nivel ?? 99) <= 2) return true;
+        try {
+            $u = \Config\Database::connect()
+                ->query('SELECT id_empleado FROM usuario WHERE id = ? AND is_deleted = 0', [(int)($actor->id ?? 0)])
+                ->getRowArray();
+            $idEmp = (int)($u['id_empleado'] ?? 0);
+            return $idEmp > 0 && in_array('aprobar_incidencias', AppPermisosController::leer($idEmp), true);
+        } catch (\Throwable $e) {
+            return false;
+        }
     }
 
     /* ─────────────────────────────────────────
