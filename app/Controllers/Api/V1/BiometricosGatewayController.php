@@ -74,8 +74,9 @@ class BiometricosGatewayController extends ResourceController
                                     VALUES (?,?,?,?,?,?,?,?,0,NOW())', [$no, $idEmp, $nombre, $fecha, $hora, 'evento', $metodo, 'ok']);
                         $ins = $db->affectedRows() > 0 ? 1 : 0;
                     }
-                    $ya = $db->query('SELECT 1 FROM hikvision_eventos WHERE empleado_no = ? AND fecha_evento = ? AND dispositivo = ? LIMIT 1',
-                        [$no, $fecha . ' ' . $hora, mb_substr($serie, 0, 80)])->getRowArray();
+                    // Misma persona a la misma hora = misma checada (el nombre del equipo cambia según la vía: webhook o gateway)
+                    $ya = $db->query('SELECT 1 FROM hikvision_eventos WHERE empleado_no = ? AND fecha_evento = ? LIMIT 1',
+                        [$no, $fecha . ' ' . $hora])->getRowArray();
                     if (!$ya) {
                         try {
                             $db->table('hikvision_eventos')->insert([
