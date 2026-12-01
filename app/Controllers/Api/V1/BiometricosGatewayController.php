@@ -89,7 +89,14 @@ class BiometricosGatewayController extends ResourceController
                     }
                     if ($ins) $nuevas++;
                 }
-            } catch (\Throwable $x) { $errores[] = $eq['nombre'] . ': ' . $x->getMessage(); $detalle[$eq['nombre']] = 'error'; }
+            } catch (\Throwable $x) {
+                $errores[] = $eq['nombre'] . ': ' . $x->getMessage(); $detalle[$eq['nombre']] = 'error';
+                // Credenciales rechazadas: se corta aquí para no bloquear la cuenta del gateway con más intentos
+                if (strpos($x->getMessage(), 'HTTP 401') !== false || strpos($x->getMessage(), 'HTTP 403') !== false) {
+                    $errores[] = 'Se detuvo: el gateway rechazó el usuario/clave. Revisa HIKGW_USER y HIKGW_PASS y espera a que se desbloquee.';
+                    break;
+                }
+            }
         }
         if ($nuevas > 0) { try { \App\Libraries\ChecadasGssLibrary::tiempoReal(); } catch (\Throwable $x) {} }
         return $this->respond(['status' => 'ok', 'leidas' => $leidas, 'nuevas' => $nuevas, 'por_equipo' => $detalle, 'errores' => $errores]);
