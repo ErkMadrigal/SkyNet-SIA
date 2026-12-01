@@ -156,8 +156,9 @@ class ChecadasGssLibrary
                 LEFT JOIN servicios s ON s.id = q.id_ubicacion
                 WHERE q.estado IN ('pendiente','reintento','sin_sede')
                   AND (q.proximo_intento IS NULL OR q.proximo_intento <= NOW())
+                  AND CONCAT(q.fecha, ' ', q.hora) <= ?
                   " . ($soloIds !== null ? 'AND q.id IN (' . implode(',', array_map('intval', $soloIds ?: [0])) . ')' : '') . "
-                ORDER BY q.fecha, q.hora, q.id LIMIT 500", [])->getResultArray();
+                ORDER BY q.fecha, q.hora, q.id LIMIT 500", [(new \DateTime('now', $mx))->modify('+2 minutes')->format('Y-m-d H:i:s')])->getResultArray();
             if (!$rows) break;
 
             $lote = []; $items = [];
