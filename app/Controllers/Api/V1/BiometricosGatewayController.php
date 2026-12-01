@@ -92,7 +92,7 @@ class BiometricosGatewayController extends ResourceController
             } catch (\Throwable $x) {
                 $errores[] = $eq['nombre'] . ': ' . $x->getMessage(); $detalle[$eq['nombre']] = 'error';
                 // Credenciales rechazadas: se corta aquí para no bloquear la cuenta del gateway con más intentos
-                if (strpos($x->getMessage(), 'HTTP 401') !== false || strpos($x->getMessage(), 'HTTP 403') !== false) {
+                if (strpos($x->getMessage(), 'HTTP 401') !== false) {   // 403 = equipo sin conexión: se sigue con los demás
                     $errores[] = 'Se detuvo: el gateway rechazó el usuario/clave. Revisa HIKGW_USER y HIKGW_PASS y espera a que se desbloquee.';
                     break;
                 }
@@ -138,6 +138,66 @@ class BiometricosGatewayController extends ResourceController
             'id_empleado' => $mapa[(string)($p['employeeNo'] ?? '')] ?? null,
         ], $lista);
         return $this->respond(['status' => 'ok', 'data' => $data]);
+    }
+
+    /**
+     * POST biometricos/gw/alta  (multipart: id_empleado, foto, destinos[])
+     * Da de alta a un empleado de SIAG (con su foto) en los equipos elegidos. El ID del lector es el que ya tenga
+     * el empleado o, si no tiene, su número de 6 dígitos (000177), y queda guardado en su ficha.
+     */
+    public function alta()
+    {
+        if (!$this->admin()) return $this->err('Sin permiso', 403);
+        $idEmp = (int)$this->request->getPost('id_empleado');
+        $dest = array_values(array_filter(array_map('strval', (array)$this->request->getPost('destinos'))));
+        $file = $this->request->getFile('foto');
+        if ($idEmp <= 0 || !$dest) return $this->err('Elige empleado y equipos');
+        foreach ($dest as $d) if (!$this->validoDevice($d)) return $this->err('Equipo no válido');
+        if (!$file || !$file->isValid()) return $this->err('Sube la foto del rostro');
+        if (!in_array(strtolower((string)$file->getClientExtension()), ['jpg', 'jpeg', 'png'], true)) return $this->err('La foto debe ser JPG o PNG');
+
+        $db = \Config\Database::connect();
+        $emp = $db->query('SELECT id, nombre, paterno, id_biometrico FROM empleados WHERE id = ? AND estatus = 1', [$idEmp])->getRowArray();
+        if (!$emp) return $this->err('Empleado no encontrado o inactivo', 404);
+        $no = trim((string)($emp['id_biometrico'] ?? '')) ?: str_pad((string)$idEmp, 6, '0', STR_PAD_LEFT);
+        $choque = $db->query('SELECT id FROM empleados WHERE id_biometrico = ? AND id <> ? LIMIT 1', [$no, $idEmp])->getRowArray();
+        if ($choque) return $this->err("El ID $no ya lo tiene otro empleado", 422);
+
+        // Foto: JPG de hasta ~190 KB (el equipo rechaza archivos más grandes)
+        $img = @imagecreatefromstring((string)file_get_contents($file->getTempName()));
+        if (!$img) return $this->err('No se pudo leer la foto', 422);
+        $w = imagesx($img); $h = imagesy($img); $max = 800;
+        if (max($w, $h) > $max) {
+            $k = $max / max($w, $h);
+            $n = imagecreatetruecolor((int)round($w * $k), (int)round($h * $k));
+            imagecopyresampled($n, $img, 0, 0, 0, 0, imagesx($n), imagesy($n), $w, $h);
+            imagedestroy($img); $img = $n;
+        }
+        $foto = '';
+        for ($q = 88; $q >= 40; $q -= 12) {
+            ob_start(); imagejpeg($img, null, $q); $foto = (string)ob_get_clean();
+            if (strlen($foto) <= 190000) break;
+        }
+        imagedestroy($img);
+
+        $nombre = trim(($emp['nombre'] ?? '') . ' ' . ($emp['paterno'] ?? ''));
+        $nombre = strtr($nombre, ['á'=>'a','é'=>'e','í'=>'i','ó'=>'o','ú'=>'u','ñ'=>'n','ü'=>'u','Á'=>'A','É'=>'E','Í'=>'I','Ó'=>'O','Ú'=>'U','Ñ'=>'N','Ü'=>'U']);
+        $nombre = mb_substr($nombre, 0, 32);
+
+        @set_time_limit(180);
+        $res = []; $alguno = false;
+        foreach ($dest as $d) {
+            try { $res[] = ['no' => $no, 'nombre' => $nombre, 'destino' => $d, 'resultado' => GW::subir($d, ['employeeNo' => $no, 'name' => $nombre], $foto)]; $alguno = true; }
+            catch (\Throwable $e) { $res[] = ['no' => $no, 'nombre' => $nombre, 'destino' => $d, 'error' => $e->getMessage()]; }
+        }
+        if ($alguno) {
+            $db->query('UPDATE empleados SET id_biometrico = ? WHERE id = ?', [$no, $idEmp]);
+            try {
+                $u = $this->request->jwtUser;
+                \App\Libraries\AuditLibrary::log((int)($u->id ?? 0), 'biometricos_alta', 'empleados', (string)$idEmp, "Alta en biométricos con ID $no");
+            } catch (\Throwable $e) {}
+        }
+        return $this->respond(['status' => 'ok', 'id_biometrico' => $no, 'data' => $res]);
     }
 
     public function pasar()
