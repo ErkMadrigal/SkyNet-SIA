@@ -34,6 +34,66 @@ class BiometricosGatewayController extends ResourceController
         return false;
     }
 
+    /**
+     * GET /api/v1/mantenimiento/biometricos-sync?key=CRON_KEY&horas=48
+     * Jala las checadas de los equipos desde el gateway y las guarda igual que el webhook. Se puede correr cada 5 min.
+     */
+    public function sincronizar()
+    {
+        $esperada = (string)env('CRON_KEY', '');
+        if ($esperada === '' || !hash_equals($esperada, (string)($this->request->getGet('key') ?? ''))) {
+            return $this->respond(['status' => 'error', 'message' => 'No autorizado'], 403);
+        }
+        if (!GW::configurado()) return $this->err('Falta configurar HIKGW_URL', 503);
+        @set_time_limit(240);
+        $horas = max(1, min(240, (int)($this->request->getGet('horas') ?: 48)));
+        $tz = new \DateTimeZone('America/Mexico_City');
+        $hasta = new \DateTime('now', $tz);
+        $desde = (clone $hasta)->modify("-{$horas} hours");
+        $db = \Config\Database::connect();
+        $nuevas = 0; $leidas = 0; $errores = [];
+
+        foreach (GW::equipos() as $eq) {
+            try {
+                if (empty(GW::estado($eq['id'])['online'])) continue;
+                foreach (GW::eventos($eq['id'], $desde->format('Y-m-d\TH:i:sP'), $hasta->format('Y-m-d\TH:i:sP')) as $e) {
+                    $leidas++;
+                    $no = trim((string)$e['employeeNoString']);
+                    try { $d = new \DateTime((string)$e['time']); $d->setTimezone($tz); } catch (\Throwable $x) { continue; }
+                    $fecha = $d->format('Y-m-d'); $hora = $d->format('H:i:s');
+                    $nombre = mb_substr((string)($e['name'] ?? ''), 0, 120);
+                    $metodo = mb_substr((string)($e['currentVerifyMode'] ?? ''), 0, 30);
+                    $serie = (string)($e['_serie'] ?? $eq['nombre']);
+
+                    $emp = $db->query('SELECT id FROM empleados WHERE id_biometrico = ? LIMIT 1', [$no])->getRowArray();
+                    $idEmp = $emp ? (int)$emp['id'] : null;
+                    $ins = 0;
+                    if ($idEmp) {
+                        $db->query('INSERT IGNORE INTO biometrico_logs (id_biometrico, id_empleado, nombre, fecha, hora, tipo, metodo, resultado, id_lote, created_at)
+                                    VALUES (?,?,?,?,?,?,?,?,0,NOW())', [$no, $idEmp, $nombre, $fecha, $hora, 'evento', $metodo, 'ok']);
+                        $ins = $db->affectedRows() > 0 ? 1 : 0;
+                    }
+                    $ya = $db->query('SELECT 1 FROM hikvision_eventos WHERE empleado_no = ? AND fecha_evento = ? AND dispositivo = ? LIMIT 1',
+                        [$no, $fecha . ' ' . $hora, mb_substr($serie, 0, 80)])->getRowArray();
+                    if (!$ya) {
+                        try {
+                            $db->table('hikvision_eventos')->insert([
+                                'recibido_at' => date('Y-m-d H:i:s'), 'ip' => 'gateway', 'content_type' => 'gateway/acsevent',
+                                'empleado_no' => mb_substr($no, 0, 40), 'nombre' => $nombre, 'fecha_evento' => $fecha . ' ' . $hora,
+                                'dispositivo' => mb_substr($serie, 0, 80), 'major' => (int)($e['major'] ?? 5), 'minor' => (int)($e['minor'] ?? 0),
+                                'metodo' => $metodo, 'id_empleado' => $idEmp, 'registrado' => $ins,
+                                'crudo' => mb_substr(json_encode($e, JSON_UNESCAPED_UNICODE), 0, 4000),
+                            ]);
+                        } catch (\Throwable $x) { /* bitácora opcional */ }
+                    }
+                    if ($ins) $nuevas++;
+                }
+            } catch (\Throwable $x) { $errores[] = $eq['nombre'] . ': ' . $x->getMessage(); }
+        }
+        if ($nuevas > 0) { try { \App\Libraries\ChecadasGssLibrary::tiempoReal(); } catch (\Throwable $x) {} }
+        return $this->respond(['status' => 'ok', 'leidas' => $leidas, 'nuevas' => $nuevas, 'errores' => $errores]);
+    }
+
     public function equipos()
     {
         if (!$this->admin()) return $this->err('Sin permiso', 403);

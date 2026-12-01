@@ -114,6 +114,27 @@ class HikGatewayLibrary
         return $out;
     }
 
+    /** Eventos de acceso del equipo entre dos fechas ISO (con zona). Devuelve la lista de eventos con employeeNoString. */
+    public static function eventos(string $device, string $desdeIso, string $hastaIso): array
+    {
+        $out = []; $pos = 0;
+        for ($i = 0; $i < 100; $i++) {
+            $r = self::json($device, 'POST', '/ISAPI/AccessControl/AcsEvent?format=json', ['AcsEventCond' => [
+                'searchID' => 'siag' . $i, 'searchResultPosition' => $pos, 'maxResults' => 30,
+                'major' => 5, 'minor' => 0, 'startTime' => $desdeIso, 'endTime' => $hastaIso,
+            ]]);
+            $s = $r['json']['AcsEvent'] ?? null;
+            if (!$s) throw new \RuntimeException('Respuesta inválida (HTTP ' . $r['status'] . ') ' . substr($r['body'], 0, 120));
+            $lista = $s['InfoList'] ?? [];
+            foreach ($lista as $e) {
+                if (trim((string)($e['employeeNoString'] ?? '')) !== '') { $e['_serie'] = $s['deviceSerial'] ?? ''; $out[] = $e; }
+            }
+            $pos += count($lista);
+            if (!$lista || ($s['responseStatusStrg'] ?? '') !== 'MORE') break;
+        }
+        return $out;
+    }
+
     public static function persona(string $device, string $no): ?array
     {
         $r = self::json($device, 'POST', '/ISAPI/AccessControl/UserInfo/Search?format=json',

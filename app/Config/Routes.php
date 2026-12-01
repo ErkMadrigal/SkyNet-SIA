@@ -193,6 +193,7 @@ $routes->group('api', function ($routes) {
         });
 
         // Tareas programadas (cron de cPanel; protegidas con CRON_KEY del .env)
+        $routes->get('mantenimiento/biometricos-sync', 'Api\V1\BiometricosGatewayController::sincronizar');
         $routes->get('mantenimiento/cerrar-entradas', 'Api\V1\MantenimientoController::cerrarEntradas');
         $routes->get('mantenimiento/purgar-evidencias', 'Api\V1\MantenimientoController::purgarEvidencias');
         $routes->get('mantenimiento/corregir-cierres', 'Api\V1\MantenimientoController::corregirCierres');
