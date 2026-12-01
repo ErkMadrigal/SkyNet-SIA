@@ -160,12 +160,14 @@ class WebhookEmpleadosController extends ResourceController
 
             $fila = [
                 'nombre' => $nombre, 'paterno' => $paterno, 'materno' => $materno, 'curp' => $curp,
-                'rfc' => '', 'nss' => '', 'CP_fiscal' => '00000', 'alergias' => 'N/A',
-                'telefonoEmergencia' => '', 'nombreEmergencia' => '',
-                'id_turno' => $turno, 'fecha_ingreso' => $hoy, 'fecha_efectiva' => $hoy,
+                'id_turno' => $turno,
                 'estatus' => 1, 'acceso_biometrico' => 1, 'is_deleted' => 0,
                 'created_by' => $creadoPor, 'id_externo' => $idExt,
             ];
+            // Columnas viejas (ya sin uso): solo se llenan si todavía existen en la tabla
+            $viejas = ['rfc' => '', 'nss' => '', 'CP_fiscal' => '00000', 'alergias' => 'N/A',
+                       'telefonoEmergencia' => '', 'nombreEmergencia' => '', 'fecha_ingreso' => $hoy, 'fecha_efectiva' => $hoy];
+            foreach ($viejas as $col => $val) { if ($db->fieldExists($col, 'empleados')) $fila[$col] = $val; }
             if ($num !== null) $fila['id'] = $num;   // el número lo asigna la otra plataforma
             [$urlFoto, $avisoFoto] = $this->guardarFoto($it, $curp);
             if ($urlFoto !== null) $fila['fotos'] = $urlFoto;

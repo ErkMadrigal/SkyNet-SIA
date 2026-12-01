@@ -34,7 +34,7 @@ class IncidenciaModel extends Model
     public function listarPendientes(): array
     {
         $data = $this->db->query("
-            SELECT i.id, i.id_empleado, m.valor, i.descripcion, e.rfc, e.curp,
+            SELECT i.id, i.id_empleado, m.valor, i.descripcion, e.curp,
                    CONCAT(e.nombre,' ',e.paterno,' ',e.materno) AS nombre,
                    i.fecha_inicio, i.fecha_final,
                    i.comprobante_nombre_original, i.comprobante_ruta
@@ -77,7 +77,7 @@ class IncidenciaModel extends Model
 
         $data = $this->db->query("
             SELECT i.id, i.id_empleado, i.activo,
-                m.valor, i.descripcion, e.rfc, e.curp,
+                m.valor, i.descripcion, e.curp,
                 CONCAT(e.nombre,' ',e.paterno,' ',e.materno) AS nombre,
                 i.fecha_inicio, i.fecha_final,
                 i.comprobante_nombre_original, i.comprobante_ruta

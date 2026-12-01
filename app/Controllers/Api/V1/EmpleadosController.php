@@ -635,7 +635,7 @@ class EmpleadosController extends ResourceController
         'id_turno', 'id_puesto', 'alergias', 'fotos', 'id_periocidad',
         'tipoSangre', 'escolaridad', 'parentesco',
         'nombreEmergencia', 'telefonoEmergencia',
-        'estatus', 'estado_actual', 'ultima_actividad', 'gerente', 'acceso_biometrico',
+        'estatus', 'estado_actual', 'ultima_actividad', 'acceso_biometrico',
         'id_hospital', 'id_ubicacion_principal',
         'modo_sueldo', 'salario_mensual',
         'fronterizo', 'dispersion_alterna',
@@ -1031,8 +1031,7 @@ class EmpleadosController extends ResourceController
             return $this->respond(['status' => 'error', 'message' => 'Valor inválido. Use 0 o 1'], 422);
         }
 
-        $model->update((int)$id, ['permitir_salida_anticipada' => $valor]);
-
+        // La salida anticipada ya no se restringe ni se autoriza: solo se marca. Sin columna que guardar.
         $msg = $valor === 1
             ? 'Se autorizó al empleado a registrar salida anticipada (se apaga sola al usarse)'
             : 'Se quitó la autorización de salida anticipada';
@@ -1304,7 +1303,7 @@ class EmpleadosController extends ResourceController
         if ($q === '') {
             return $this->respond([
                 'status'  => 'error',
-                'message' => 'Escribe un nombre, CURP, RFC o NSS para buscar',
+                'message' => 'Escribe un nombre o CURP para buscar',
             ], 400);
         }
 
@@ -1322,13 +1321,11 @@ class EmpleadosController extends ResourceController
                 OR e.paterno LIKE ?
                 OR e.materno LIKE ?
                 OR e.curp    LIKE ?
-                OR e.rfc     LIKE ?
-                OR e.nss     LIKE ?
                 OR CONCAT_WS(' ', e.nombre, e.paterno, e.materno) LIKE ?
                 OR CONCAT_WS(' ', e.paterno, e.materno, e.nombre) LIKE ?
             )
             LIMIT 50
-        ", [$like, $like, $like, $like, $like, $like, $like, $like])->getResultArray();
+        ", [$like, $like, $like, $like, $like, $like])->getResultArray();
 
         $resultado = array_map(fn($r) => [
             'no_empleado'    => str_pad((string)$r['no_empleado_raw'], 6, '0', STR_PAD_LEFT),

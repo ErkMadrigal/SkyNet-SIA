@@ -62,22 +62,13 @@ class ReportModel extends Model
                 SELECT
                     LPAD(e.id,6,'0') AS noEmpleado,
                     CONCAT_WS(' ',e.nombre,e.paterno,e.materno) AS nombreCompleto,
-                    e.curp, e.rfc, e.CP_fiscal, e.nss, e.fecha_efectiva,
-                    mt.valor  AS turno,  mp.valor  AS puesto,
-                    e.alergias, mpe.valor AS periodicidad,
-                    e.clave_interbancaria, mts.valor AS tipoSangre,
-                    mes.valor AS escolaridad, mpa.valor AS parentesco,
-                    e.nombreEmergencia, e.telefonoEmergencia, e.estatus
+                    e.curp, DATE(e.created_at) AS fecha_efectiva,
+                    mt.valor  AS turno, e.estatus
                 FROM empleados e
                 LEFT JOIN multicatalogo mt  ON e.id_turno     = mt.id
-                LEFT JOIN multicatalogo mp  ON e.id_puesto    = mp.id
-                LEFT JOIN multicatalogo mpe ON e.id_periocidad= mpe.id
-                LEFT JOIN multicatalogo mts ON e.tipoSangre   = mts.id
-                LEFT JOIN multicatalogo mes ON e.escolaridad  = mes.id
-                LEFT JOIN multicatalogo mpa ON e.parentesco   = mpa.id
                 WHERE e.estatus = 1
-                AND e.fecha_efectiva BETWEEN ? AND ?
-                ORDER BY e.fecha_efectiva ASC, e.id ASC
+                AND DATE(e.created_at) BETWEEN ? AND ?
+                ORDER BY e.created_at ASC, e.id ASC
             ", [$inicio, $fin])->getResultArray();
 
             return array_merge($this->ok($rows), ['count' => count($rows)]);
@@ -104,22 +95,12 @@ class ReportModel extends Model
                 SELECT
                     LPAD(e.id,6,'0') AS noEmpleado,
                     CONCAT_WS(' ',e.nombre,e.paterno,e.materno) AS nombreCompleto,
-                    e.curp, e.rfc, e.CP_fiscal, e.nss, e.fecha_efectiva,
-                    mt.valor  AS turno,  mp.valor  AS puesto,
-                    e.alergias, mpe.valor AS periodicidad,
-                    e.clave_interbancaria, mts.valor AS tipoSangre,
-                    mes.valor AS escolaridad, mpa.valor AS parentesco,
-                    e.nombreEmergencia, e.telefonoEmergencia, e.estatus,
+                    e.curp, mt.valor AS turno, e.estatus,
                     mmb.valor AS motivoBaja,
                     IF(be.finiquito=1,'si','no') AS finiquito,
                     be.nota, be.fecha_efectiva AS fechaBaja, be.status
                 FROM empleados e
                 LEFT JOIN multicatalogo mt  ON e.id_turno     = mt.id
-                LEFT JOIN multicatalogo mp  ON e.id_puesto    = mp.id
-                LEFT JOIN multicatalogo mpe ON e.id_periocidad= mpe.id
-                LEFT JOIN multicatalogo mts ON e.tipoSangre   = mts.id
-                LEFT JOIN multicatalogo mes ON e.escolaridad  = mes.id
-                LEFT JOIN multicatalogo mpa ON e.parentesco   = mpa.id
                 LEFT JOIN baja_empleado be  ON e.id           = be.id_empleado
                 LEFT JOIN multicatalogo mmb ON be.id_motivo   = mmb.id
                 WHERE e.estatus = 0
@@ -306,7 +287,7 @@ class ReportModel extends Model
             $place = implode(',', array_fill(0, count($ids), '?'));
             $empMap = [];
             $empRows = $this->db->query(
-                "SELECT id,estatus,paterno,materno,nombre,curp,rfc,nss FROM empleados WHERE id IN ({$place})",
+                "SELECT id,estatus,paterno,materno,nombre,curp FROM empleados WHERE id IN ({$place})",
                 $ids
             )->getResultArray();
             foreach ($empRows as $er) $empMap[(int)$er['id']] = $er;
@@ -343,8 +324,8 @@ class ReportModel extends Model
                         'id_empleado' => $emp,
                         'id_servicio' => null, 'servicio' => null,
                         'ubicacion'   => null, 'cp_servicio' => null, 'coordenadas' => null,
-                        'curp' => $em['curp'] ?? null, 'rfc' => $em['rfc'] ?? null,
-                        'nss'  => $em['nss']  ?? null, 'paterno' => $em['paterno'] ?? null,
+                        'curp' => $em['curp'] ?? null, 'rfc' => null,
+                        'nss'  => null, 'paterno' => $em['paterno'] ?? null,
                         'materno' => $em['materno'] ?? null, 'nombre' => $em['nombre'] ?? null,
                     ], $cols, ['estatus_servicio' => null]);
                     $servCount[$emp] = $servMeta[$emp] = [];
@@ -810,12 +791,10 @@ class ReportModel extends Model
                 SELECT s.servicio, c.nombre_corto, z.zona, s.ubicacion,
                     CONCAT_WS(' ',s.latitud,s.longitud) AS georeferencia,
                     e.id AS noEmpleado, CONCAT_WS(' ',e.nombre,e.paterno,e.materno) AS nombreCompleto,
-                    e.curp, e.rfc, e.nss, e.CP_fiscal, e.telefonoEmergencia, e.fecha_efectiva,
-                    mt.valor AS turno, mp.valor AS puesto, e.clave_interbancaria,
+                    e.curp, mt.valor AS turno,
                     a.fecha, a.hora, IF(a.id_status=1,'Entrada','Salida') AS tipo
                 FROM empleados e
                 LEFT JOIN multicatalogo mt ON e.id_turno = mt.id
-                LEFT JOIN multicatalogo mp ON e.id_puesto = mp.id
                 LEFT JOIN asistencias a ON a.id_empleado = e.id
                     AND CONCAT(a.fecha,' ',a.hora) = (SELECT MAX(CONCAT(a2.fecha,' ',a2.hora)) FROM asistencias a2 WHERE a2.id_empleado = e.id)
                 LEFT JOIN servicios s ON a.id_ubicacion = s.id

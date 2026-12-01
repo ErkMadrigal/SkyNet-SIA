@@ -370,15 +370,15 @@ class UsuarioSistemaModel extends Model
         if (mb_strlen($q) < 2) return $this->ok([]);
         $like = '%' . $this->db->escapeLikeString($q) . '%';
         $rows = $this->db->query("
-            SELECT e.id, TRIM(CONCAT_WS(' ', e.nombre, e.paterno, e.materno)) AS nombre, e.curp, e.rfc, e.nombre AS n, e.paterno, e.materno,
+            SELECT e.id, TRIM(CONCAT_WS(' ', e.nombre, e.paterno, e.materno)) AS nombre, e.curp, e.nombre AS n, e.paterno, e.materno,
                    (SELECT u.name_user FROM usuario u WHERE u.id_empleado = e.id AND u.is_deleted = 0 LIMIT 1) AS vinculado_a
             FROM empleados e
             WHERE e.estatus = 1 AND (
-                e.id = ? OR e.curp LIKE ? OR e.rfc LIKE ?
+                e.id = ? OR e.curp LIKE ?
                 OR CONCAT_WS(' ', e.nombre, e.paterno, e.materno) LIKE ?
             )
             ORDER BY e.nombre LIMIT 15
-        ", [ctype_digit($q) ? (int)$q : 0, $like, $like, $like])->getResultArray();
+        ", [ctype_digit($q) ? (int)$q : 0, $like, $like])->getResultArray();
         return $this->ok($rows);
     }
 

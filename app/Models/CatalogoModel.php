@@ -345,11 +345,8 @@ class CatalogoModel extends Model
     public function selectRegionalesGerentes(): array
     {
         try {
-            $rows = $this->db->query("
-                SELECT id, CONCAT_WS(' ',TRIM(nombre),TRIM(paterno),TRIM(materno)) AS nombre
-                FROM empleados WHERE gerente = 1
-            ")->getResultArray();
-            return $this->ok($rows);
+            // La columna `gerente` ya no existe; el catálogo de regionales queda vacío
+            return $this->ok([]);
         } catch (\Exception $e) { return $this->fail($e->getMessage()); }
     }
 

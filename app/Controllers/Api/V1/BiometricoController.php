@@ -154,15 +154,14 @@ class BiometricoController extends ResourceController
         // ── Obtener turno del empleado ────────────────────────────
         $db    = \Config\Database::connect();
         $turno = $db->query(
-            'SELECT e.id_turno, e.permitir_salida_anticipada, mt.valor AS turno_valor
+            'SELECT e.id_turno, mt.valor AS turno_valor
              FROM empleados e
              LEFT JOIN multicatalogo mt ON e.id_turno = mt.id
              WHERE e.id = ?',
             [$idEmpleado]
         )->getRowArray();
 
-        $idTurno                  = (int)($turno['id_turno'] ?? 0);
-        $permitirSalidaAnticipada = (int)($turno['permitir_salida_anticipada'] ?? 0) === 1;
+        $idTurno = (int)($turno['id_turno'] ?? 0);
 
         $configTurnos = [
             1367 => ['entrada' => '08:00', 'salida' => '08:00', 'siguiente_dia' => true,  'tipo' => '24x24'],
@@ -533,19 +532,15 @@ class BiometricoController extends ResourceController
                 e.id,
                 CONCAT(e.nombre, ' ', e.paterno, ' ', e.materno) AS nombreCompleto,
                 e.curp,
-                e.rfc,
                 e.fotos,
                 e.id_turno,
                 e.acceso_biometrico,
                 e.id_ubicacion_principal,
                 e.rostro_enrolado,
-                e.permitir_salida_anticipada,
                 s.servicio AS ubicacion_nombre,
-                mp.valor AS puesto,
                 ere.descriptor AS descriptor_servidor
             FROM empleados e
             LEFT JOIN servicios s ON e.id_ubicacion_principal = s.id
-            LEFT JOIN multicatalogo mp ON e.id_puesto = mp.id
             LEFT JOIN empleado_rostro_embeddings ere
                 ON ere.id_empleado = e.id AND ere.is_active = 1
             WHERE e.id_ubicacion_principal = ?
@@ -588,31 +583,25 @@ class BiometricoController extends ResourceController
                 e.id,
                 CONCAT(e.nombre, ' ', e.paterno, ' ', e.materno) AS nombreCompleto,
                 e.curp,
-                e.rfc,
                 e.fotos,
                 e.id_turno,
                 e.acceso_biometrico,
                 e.id_ubicacion_principal,
                 e.rostro_enrolado,
-                e.permitir_salida_anticipada,
                 s.servicio AS ubicacion_nombre,
-                mp.valor AS puesto,
                 ere.descriptor AS descriptor_servidor
             FROM empleados e
             LEFT JOIN servicios s ON e.id_ubicacion_principal = s.id
-            LEFT JOIN multicatalogo mp ON e.id_puesto = mp.id
             LEFT JOIN empleado_rostro_embeddings ere
                 ON ere.id_empleado = e.id AND ere.is_active = 1
             WHERE e.estatus = 1
             AND e.acceso_biometrico = 1
             AND (
                 e.curp = ?
-                OR e.rfc = ?
-                OR e.nss = ?
                 OR LPAD(e.id, 6, '0') = ?
             )
             LIMIT 1
-        ", [$query, $query, $query, $query])->getRowArray();
+        ", [$query, $query])->getRowArray();
 
         if (!$empleado) {
             return $this->respond(['status' => 'error', 'message' => 'Empleado no encontrado'], 404);
@@ -852,7 +841,7 @@ class BiometricoController extends ResourceController
             END AS estado,
             a.estado_entrada, a.estado_salida, a.minutos_retardo,
             a.latitud, a.longitud,
-            e.curp, e.rfc,
+            e.curp,
             CONCAT(e.nombre, ' ', e.paterno, ' ', e.materno) AS empleado,
             CONCAT(cap.nombre, ' ', cap.paterno, ' ', cap.materno) AS capturista,
             s.servicio      AS servicio_nombre,
@@ -879,7 +868,7 @@ class BiometricoController extends ResourceController
     $sheet->setTitle('Asistencias biometrico');
 
     $headers = [
-        'Empleado', 'CURP', 'RFC', 'Fecha', 'Hora', 'Estado',
+        'Empleado', 'CURP', 'Fecha', 'Hora', 'Estado',
         'Estado entrada', 'Minutos retardo', 'Estado salida',
         'Servicio', 'Cliente', 'Empresa', 'Zona', 'Capturista',
         'Latitud', 'Longitud', 'Google Maps',
@@ -897,7 +886,6 @@ class BiometricoController extends ResourceController
         $sheet->fromArray([
             trim($r['empleado'] ?? ''),
             $r['curp'] ?? '',
-            $r['rfc'] ?? '',
             $r['fecha'] ?? '',
             $r['hora'] ?? '',
             $r['estado'] ?? '',

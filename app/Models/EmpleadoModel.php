@@ -23,7 +23,7 @@ class EmpleadoModel extends Model
         'clave_interbancaria','id_banco','estatus','alergias','fotos',
         'tipoSangre','escolaridad','parentesco','nombreEmergencia',
         'telefonoEmergencia','created_by','updated_at','updated_by',
-        'deleted_at','deleted_by','is_deleted','estado_actual','ultima_actividad','acceso_biometrico','permitir_salida_anticipada'
+        'deleted_at','deleted_by','is_deleted','estado_actual','ultima_actividad','acceso_biometrico'
     ];
 
     protected $useTimestamps = false;
@@ -38,21 +38,10 @@ class EmpleadoModel extends Model
     public function listar(int $limit, int $offset, array $zonas = [], array $puestos = [], ?string $fechas = null, ?string $status = null, ?int $ubicacion = null, ?array $alcance = null): array
     {
         $builder = $this->db->table('empleados e')
-            ->select('e.id, CONCAT(e.nombre," ",e.paterno," ",e.materno) AS nombre, e.curp, e.fecha_efectiva, mp.valor AS puesto, e.estatus, e.acceso_biometrico, s.servicio AS ubicacion_principal')
-            ->join('multicatalogo mp', 'e.id_puesto = mp.id', 'left')
+            ->select('e.id, CONCAT(e.nombre," ",e.paterno," ",e.materno) AS nombre, e.curp, e.estatus, e.acceso_biometrico, e.created_at, s.servicio AS ubicacion_principal')
             ->join('servicios s', 'e.id_ubicacion_principal = s.id', 'left');
 
-        if (!empty($puestos)) {
-            $builder->whereIn('e.id_puesto', $puestos);
-        }
-
-        if (!empty($fechas)) {
-            $rangos = explode(' a ', $fechas);
-            if (count($rangos) === 2) {
-                $builder->where('e.fecha_ingreso >=', trim($rangos[0]))
-                        ->where('e.fecha_ingreso <=', trim($rangos[1]));
-            }
-        }
+        // Los filtros por puesto y fecha de ingreso ya no aplican (ya no se llevan esos datos en SIAG)
 
         if (!empty($status) && $status !== '000') {
             $builder->where('e.estatus', $status);
@@ -85,9 +74,7 @@ class EmpleadoModel extends Model
     public function getConCatalogos(int $id): array
     {
         $data = $this->db->table('empleados e')
-            ->select('e.*, CONCAT(e.nombre," ",e.paterno," ",e.materno) AS nombreCompleto, mp.valor AS puesto, mb.valor AS institucionBancaria, s.servicio AS ubicacion_principal')
-            ->join('multicatalogo mp', 'e.id_puesto = mp.id', 'left')
-            ->join('multicatalogo mb', 'e.id_banco = mb.id', 'left')
+            ->select('e.*, CONCAT(e.nombre," ",e.paterno," ",e.materno) AS nombreCompleto, s.servicio AS ubicacion_principal')
             ->join('servicios s', 'e.id_ubicacion_principal = s.id', 'left')  // ← esto
             ->where('e.id', $id)
             ->get()->getRowArray();
@@ -109,14 +96,11 @@ class EmpleadoModel extends Model
         $idExact = ctype_digit($search) ? (int)ltrim($search, '0') : -1;
 
         $base = $this->db->table('empleados e')
-            ->join('multicatalogo mp', 'e.id_puesto = mp.id', 'left')
-            ->join('servicios s', 'e.id_ubicacion_principal = s.id', 'left')  // ← aquí
+            ->join('servicios s', 'e.id_ubicacion_principal = s.id', 'left')
             ->groupStart()
                 ->like('CONCAT_WS(" ", TRIM(e.nombre), TRIM(e.paterno), TRIM(e.materno))', $search)
                 ->orLike('CONCAT_WS(" ", TRIM(e.paterno), TRIM(e.materno), TRIM(e.nombre))', $search)
                 ->orLike('e.curp', $search)
-                ->orLike('e.rfc', $search)
-                ->orLike('e.nss', $search)
                 ->orWhere('e.id', $idExact)
             ->groupEnd();
 
@@ -126,7 +110,7 @@ class EmpleadoModel extends Model
 
         $total = (clone $base)->countAllResults(false);
 
-        $data = $base->select('e.id, CONCAT_WS(" ",e.nombre,e.paterno,e.materno) AS nombre, e.fecha_ingreso, mp.valor AS puesto, e.estatus, e.curp, e.fecha_efectiva, e.acceso_biometrico, s.servicio AS ubicacion_principal')
+        $data = $base->select('e.id, CONCAT_WS(" ",e.nombre,e.paterno,e.materno) AS nombre, e.estatus, e.curp, e.acceso_biometrico, e.created_at, s.servicio AS ubicacion_principal')
                     ->orderBy('e.id', 'DESC')
                     ->limit($limit, $offset)
                     ->get()->getResultArray();
@@ -173,19 +157,10 @@ class EmpleadoModel extends Model
         $incompletos = (int)$this->db->query("
             SELECT COUNT(*) AS t FROM empleados WHERE estatus = 1
             AND (
-                (curp IS NULL OR TRIM(curp)='') OR (rfc IS NULL OR TRIM(rfc)='') OR
-                (CP_fiscal IS NULL OR TRIM(CP_fiscal)='') OR (nss IS NULL OR TRIM(nss)='') OR
-                (fecha_ingreso IS NULL) OR (fecha_efectiva IS NULL) OR
-                (paterno IS NULL OR TRIM(paterno)='') OR (materno IS NULL OR TRIM(materno)='') OR
+                (curp IS NULL OR TRIM(curp)='') OR
+                (paterno IS NULL OR TRIM(paterno)='') OR
                 (nombre IS NULL OR TRIM(nombre)='') OR (id_turno IS NULL OR id_turno=0) OR
-                (id_puesto IS NULL OR id_puesto=0) OR (alergias IS NULL OR TRIM(alergias)='') OR
-                (fotos IS NULL OR TRIM(fotos)='') OR (id_periocidad IS NULL OR id_periocidad=0) OR
-                (clave_interbancaria IS NULL OR TRIM(clave_interbancaria)='') OR
-                (tipoSangre IS NULL OR TRIM(tipoSangre)='') OR
-                (escolaridad IS NULL OR TRIM(escolaridad)='') OR
-                (parentesco IS NULL OR TRIM(parentesco)='') OR
-                (nombreEmergencia IS NULL OR TRIM(nombreEmergencia)='') OR
-                (telefonoEmergencia IS NULL OR TRIM(telefonoEmergencia)='')
+                (fotos IS NULL OR TRIM(fotos)='')
             )
         ")->getRowArray()['t'];
 
@@ -220,8 +195,6 @@ class EmpleadoModel extends Model
 
         return $this->groupStart()
                     ->where('curp', $query)
-                    ->orWhere('rfc', $query)
-                    ->orWhere('nss', $query)
                     ->groupEnd()
                     ->first();
     }
@@ -427,7 +400,7 @@ class EmpleadoModel extends Model
         // mandar al empleado a enrolarse antes de dejarlo checar, y
         // para usar el vector capturado en vivo en vez de derivarlo de
         // la foto de perfil.
-        $selectConEnrolamiento = 'id, CONCAT(nombre," ",paterno," ",materno) AS nombreCompleto, curp, rfc, fotos, id_puesto, '
+        $selectConEnrolamiento = 'id, CONCAT(nombre," ",paterno," ",materno) AS nombreCompleto, curp, fotos, '
             . 'rostro_enrolado, '
             . '(SELECT descriptor FROM empleado_rostro_embeddings WHERE id_empleado = empleados.id AND is_active = 1 LIMIT 1) AS descriptor_servidor';
 
@@ -438,10 +411,7 @@ class EmpleadoModel extends Model
                         ->first();
         } else {
             $fila = $this->select($selectConEnrolamiento)
-                    ->groupStart()
-                        ->where('curp', strtoupper($query))
-                        ->orWhere('rfc', strtoupper($query))
-                    ->groupEnd()
+                    ->where('curp', strtoupper($query))
                     ->where('estatus', 1)
                     ->first();
         }
@@ -461,13 +431,11 @@ class EmpleadoModel extends Model
         $query = trim($query);
         $where = ctype_digit($query)
             ? "e.id = " . (int)ltrim($query, '0') . " AND e.estatus = 1"
-            : (strlen($query) === 18
-                ? "e.curp = '" . $this->db->escapeLikeString(strtoupper($query)) . "' AND e.estatus = 1"
-                : "e.rfc  = '" . $this->db->escapeLikeString(strtoupper($query)) . "' AND e.estatus = 1");
+            : "e.curp = '" . $this->db->escapeLikeString(strtoupper($query)) . "' AND e.estatus = 1";
 
         $row = $this->db->query("
             SELECT e.id, CONCAT(e.nombre,' ',e.paterno,' ',e.materno) AS nombreCompleto,
-                e.curp, e.rfc, e.fotos,
+                e.curp, e.fotos,
                 a.latitud, a.longitud, a.fecha, a.hora, a.id_status
             FROM empleados e
             LEFT JOIN asistencias a ON e.id = a.id_empleado AND a.id_status IN (1,2)

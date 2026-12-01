@@ -56,14 +56,12 @@ class PaquetesController extends ResourceController
             SELECT
                 e.id,
                 CONCAT(e.nombre, ' ', e.paterno, ' ', e.materno) AS nombreCompleto,
-                e.curp, e.rfc, e.fotos, e.id_turno, e.acceso_biometrico,
-                e.id_ubicacion_principal, e.rostro_enrolado, e.permitir_salida_anticipada,
+                e.curp, e.fotos, e.id_turno, e.acceso_biometrico,
+                e.id_ubicacion_principal, e.rostro_enrolado,
                 s.servicio AS ubicacion_nombre,
-                mp.valor   AS puesto,
                 ere.descriptor AS descriptor_servidor
             FROM empleados e
             LEFT JOIN servicios s ON e.id_ubicacion_principal = s.id
-            LEFT JOIN multicatalogo mp ON e.id_puesto = mp.id
             LEFT JOIN empleado_rostro_embeddings ere ON ere.id_empleado = e.id AND ere.is_active = 1
             WHERE e.estatus = 1 AND e.acceso_biometrico = 1
               AND (" . implode(' OR ', $or) . ")

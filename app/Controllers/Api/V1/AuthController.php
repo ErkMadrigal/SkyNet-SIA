@@ -626,7 +626,7 @@ class AuthController extends ResourceController
                 'data'   => [
                     'id'                   => $empleado['id'],
                     'nombre'               => trim("{$empleado['nombre']} {$empleado['paterno']} {$empleado['materno']}"),
-                    'id_puesto'            => $empleado['id_puesto'],
+                    'id_puesto'            => $empleado['id_puesto'] ?? null,
                     'hora_registro'        => $ahora->format('H:i:s'),
                     'estado_entrada'       => $estadoEntrada,
                     'minutos_retardo'      => $minutosRetardo,
@@ -877,10 +877,9 @@ class AuthController extends ResourceController
         }
 
         $e = $db->query("
-            SELECT e.id, e.nombre, e.paterno, e.materno, e.curp, e.rfc, e.fotos, e.fecha_ingreso, e.estatus,
-                   e.rostro_enrolado, mp.valor AS puesto, mt.valor AS turno, s.servicio AS ubicacion
+            SELECT e.id, e.nombre, e.paterno, e.materno, e.curp, e.fotos, e.estatus,
+                   e.rostro_enrolado, mt.valor AS turno, s.servicio AS ubicacion
             FROM empleados e
-            LEFT JOIN multicatalogo mp ON mp.id = e.id_puesto
             LEFT JOIN multicatalogo mt ON mt.id = e.id_turno
             LEFT JOIN servicios s ON s.id = e.id_ubicacion_principal
             WHERE e.id = ?
@@ -893,11 +892,8 @@ class AuthController extends ResourceController
             'numero'          => str_pad((string) $e['id'], 6, '0', STR_PAD_LEFT),
             'nombre_completo' => trim("{$e['nombre']} {$e['paterno']} {$e['materno']}"),
             'curp'            => $e['curp'],
-            'rfc'             => $e['rfc'],
-            'puesto'          => $e['puesto'],
             'turno'           => $e['turno'],
             'ubicacion'       => $e['ubicacion'],
-            'fecha_ingreso'   => $e['fecha_ingreso'],
             'foto'            => $e['fotos'],
             'rostro_enrolado' => (int) $e['rostro_enrolado'] === 1,
             'activo'          => (int) $e['estatus'] === 1,

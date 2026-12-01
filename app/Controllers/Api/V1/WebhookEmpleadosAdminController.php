@@ -97,7 +97,7 @@ class WebhookEmpleadosAdminController extends ResourceController
             'nuevos'           => $n("SELECT COUNT(*) c FROM webhook_empleados_log WHERE resultado = 'creado' AND created_at >= ?", [$desde]),
             'errores'          => $n("SELECT COUNT(*) c FROM webhook_empleados_log WHERE resultado = 'error' AND created_at >= ?", [$desde]),
             'sin_ubicacion'    => $n("SELECT COUNT(*) c FROM empleados e WHERE {$deWebhook} AND (e.id_ubicacion_principal IS NULL OR e.id_ubicacion_principal = 0)"),
-            'info_por_llenar'  => $n("SELECT COUNT(*) c FROM empleados e WHERE {$deWebhook} AND (e.rfc = '' OR e.rfc IS NULL OR e.nss = '' OR e.nss IS NULL OR e.CP_fiscal = '00000' OR e.nombreEmergencia = '' OR e.telefonoEmergencia = '')"),
+            'info_por_llenar'  => $n("SELECT COUNT(*) c FROM empleados e WHERE {$deWebhook} AND (e.id_turno IS NULL OR e.id_turno = 0)"),
             'sin_rostro'       => $n("SELECT COUNT(*) c FROM empleados e WHERE {$deWebhook} AND e.rostro_enrolado = 0"),
             'servicios_sin_coordenadas' => $n("SELECT COUNT(*) c FROM servicios WHERE estatus = 1 AND (latitud IS NULL OR latitud = '' OR longitud IS NULL OR longitud = '')"),
             'checadas_sin_sede'=> $n("SELECT COUNT(*) c FROM checadas_gss_cola WHERE estado = 'sin_sede'"),
