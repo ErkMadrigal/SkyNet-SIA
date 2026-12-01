@@ -54,14 +54,17 @@ class HikGatewayLibrary
         $h = $headers;
         $auth = (string)env('HIKGW_AUTH', '');
         if ($auth !== '') $h[] = 'Authorization: ' . $auth;
+        // env() convierte "false" en booleano: se acepta false, 'false', '0', 'no', 'off'
+        $v = env('HIKGW_VERIFY_SSL', true);
+        $verificar = !($v === false || in_array(strtolower(trim((string)$v)), ['false', '0', 'no', 'off'], true));
         $ch = curl_init(self::url($device, $path));
         curl_setopt_array($ch, [
             CURLOPT_CUSTOMREQUEST  => $method,
             CURLOPT_RETURNTRANSFER => true,
             CURLOPT_TIMEOUT        => 25,
             CURLOPT_HTTPHEADER     => $h,
-            CURLOPT_SSL_VERIFYPEER => strtolower((string)env('HIKGW_VERIFY_SSL', 'true')) !== 'false',
-            CURLOPT_SSL_VERIFYHOST => strtolower((string)env('HIKGW_VERIFY_SSL', 'true')) !== 'false' ? 2 : 0,
+            CURLOPT_SSL_VERIFYPEER => $verificar,
+            CURLOPT_SSL_VERIFYHOST => $verificar ? 2 : 0,
         ]);
         if ($body !== null) curl_setopt($ch, CURLOPT_POSTFIELDS, $body);
         $user = (string)env('HIKGW_USER', '');
