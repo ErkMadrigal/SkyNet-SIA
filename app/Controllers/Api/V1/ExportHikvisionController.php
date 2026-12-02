@@ -1,0 +1,124 @@
+<?php
+
+namespace App\Controllers\Api\V1;
+
+use CodeIgniter\RESTful\ResourceController;
+
+/**
+ * Exporta empleados con foto para cargarlos en Hikvision (plantilla de alta masiva).
+ *
+ *   GET /api/v1/mantenimiento/exportar-hikvision?key=CRON_KEY
+ *       &depto=asipona veracruz  &inicio=01/12/2026  &fin=01/12/2028   (opcionales; estos son los valores por defecto)
+ *       &limite=10               (opcional, para probar con pocos)
+ *
+ * Descarga un ZIP con:  empleados.xlsx  +  fotos/<000177>_<nombre>_<apellidos>.jpg  (+ faltantes.txt si alguna foto no existe)
+ */
+class ExportHikvisionController extends ResourceController
+{
+    protected $format = 'json';
+
+    private function slug(string $s): string
+    {
+        $s = strtr($s, ['á'=>'a','é'=>'e','í'=>'i','ó'=>'o','ú'=>'u','ñ'=>'n','ü'=>'u','Á'=>'A','É'=>'E','Í'=>'I','Ó'=>'O','Ú'=>'U','Ñ'=>'N','Ü'=>'U']);
+        return trim((string)preg_replace('/[^A-Za-z0-9]+/', '_', $s), '_');
+    }
+
+    /** Devuelve la imagen como JPG de hasta ~190 KB (límite de Hikvision), o null si no se puede leer. */
+    private function aJpg(string $bin): ?string
+    {
+        $img = @imagecreatefromstring($bin);
+        if (!$img) return null;
+        $w = imagesx($img); $h = imagesy($img); $max = 800;
+        if (max($w, $h) > $max) {
+            $k = $max / max($w, $h);
+            $n = imagecreatetruecolor((int)round($w * $k), (int)round($h * $k));
+            imagecopyresampled($n, $img, 0, 0, 0, 0, imagesx($n), imagesy($n), $w, $h);
+            imagedestroy($img); $img = $n;
+        }
+        $out = '';
+        foreach ([90, 80, 70, 60, 50, 40] as $q) {
+            ob_start(); imagejpeg($img, null, $q); $out = (string)ob_get_clean();
+            if (strlen($out) <= 190000) break;
+        }
+        imagedestroy($img);
+        return $out;
+    }
+
+    public function exportar()
+    {
+        $esperada = (string)env('CRON_KEY', '');
+        if ($esperada === '' || !hash_equals($esperada, (string)($this->request->getGet('key') ?? ''))) {
+            return $this->respond(['status' => 'error', 'message' => 'No autorizado'], 403);
+        }
+        if (!class_exists('ZipArchive')) return $this->respond(['status' => 'error', 'message' => 'El servidor no tiene ZipArchive'], 500);
+        if (!function_exists('imagecreatefromstring')) return $this->respond(['status' => 'error', 'message' => 'El servidor no tiene GD'], 500);
+        @set_time_limit(0);
+        @ini_set('memory_limit', '512M');
+
+        $depto  = (string)($this->request->getGet('depto')  ?: 'asipona veracruz');
+        $inicio = (string)($this->request->getGet('inicio') ?: '01/12/2026');
+        $fin    = (string)($this->request->getGet('fin')    ?: '01/12/2028');
+        $limite = (int)$this->request->getGet('limite');
+
+        $sql = "SELECT id, nombre, CONCAT_WS(' ', paterno, materno) AS apellidos, fotos
+                FROM empleados
+                WHERE fotos <> '' AND fotos NOT LIKE '%default.png'
+                ORDER BY id DESC" . ($limite > 0 ? ' LIMIT ' . $limite : '');
+        $rows = \Config\Database::connect()->query($sql)->getResultArray();
+
+        $base = rtrim((string)env('FOTOS_PATH', FCPATH . 'fotos/'), '/\\');
+        $tmp  = sys_get_temp_dir() . '/hikexp_' . bin2hex(random_bytes(6));
+        mkdir($tmp . '/fotos', 0700, true);
+
+        $hoja = new \PhpOffice\PhpSpreadsheet\Spreadsheet();
+        $sh = $hoja->getActiveSheet();
+        $sh->setTitle('Personas');
+        $cab = ['ID', '*Nombre', '*Apellido', '*Departamento', 'Fecha de inicio del periodo efectivo', 'Fecha final del periodo efectivo', 'Autoservicio', 'Correo electrónico'];
+        foreach ($cab as $i => $t) $sh->setCellValueExplicit([$i + 1, 1], $t, \PhpOffice\PhpSpreadsheet\Cell\DataType::TYPE_STRING);
+        $sh->getStyle('A1:H1')->getFont()->setBold(true);
+
+        $faltan = []; $r = 2; $fotosOk = 0;
+        $TXT = \PhpOffice\PhpSpreadsheet\Cell\DataType::TYPE_STRING;
+        foreach ($rows as $e) {
+            $id6 = str_pad((string)$e['id'], 6, '0', STR_PAD_LEFT);
+            $nom = trim((string)$e['nombre']); $ape = trim((string)$e['apellidos']);
+            $archivo = $base . '/' . rawurldecode(basename((string)parse_url((string)$e['fotos'], PHP_URL_PATH)));
+            $bin = is_file($archivo) ? @file_get_contents($archivo) : false;
+            $jpg = $bin !== false ? $this->aJpg($bin) : null;
+
+            $sh->setCellValueExplicit([1, $r], $id6, $TXT);
+            $sh->setCellValueExplicit([2, $r], $nom, $TXT);
+            $sh->setCellValueExplicit([3, $r], $ape, $TXT);
+            $sh->setCellValueExplicit([4, $r], $depto, $TXT);
+            $sh->setCellValueExplicit([5, $r], $inicio, $TXT);
+            $sh->setCellValueExplicit([6, $r], $fin, $TXT);
+            $r++;
+
+            if ($jpg === null) { $faltan[] = "$id6 $nom $ape  ({$e['fotos']})"; continue; }
+            file_put_contents($tmp . '/fotos/' . $id6 . '_' . $this->slug($nom) . '_' . $this->slug($ape) . '.jpg', $jpg);
+            $fotosOk++;
+        }
+        foreach (range('A', 'H') as $c) $sh->getColumnDimension($c)->setAutoSize(true);
+        (new \PhpOffice\PhpSpreadsheet\Writer\Xlsx($hoja))->save($tmp . '/empleados.xlsx');
+        if ($faltan) file_put_contents($tmp . '/faltantes.txt', "Empleados sin foto legible en el servidor:\r\n" . implode("\r\n", $faltan));
+
+        $zipPath = $tmp . '/export.zip';
+        $zip = new \ZipArchive();
+        $zip->open($zipPath, \ZipArchive::CREATE);
+        $zip->addFile($tmp . '/empleados.xlsx', 'empleados.xlsx');
+        if ($faltan) $zip->addFile($tmp . '/faltantes.txt', 'faltantes.txt');
+        foreach (glob($tmp . '/fotos/*.jpg') as $f) $zip->addFile($f, 'fotos/' . basename($f));
+        $zip->close();
+
+        header('Content-Type: application/zip');
+        header('Content-Disposition: attachment; filename="hikvision_personas_' . date('Ymd') . '.zip"');
+        header('Content-Length: ' . filesize($zipPath));
+        header('X-Empleados: ' . count($rows) . '; fotos: ' . $fotosOk . '; sin foto: ' . count($faltan));
+        readfile($zipPath);
+
+        foreach (glob($tmp . '/fotos/*') as $f) @unlink($f);
+        foreach (glob($tmp . '/*.*') as $f) @unlink($f);
+        @rmdir($tmp . '/fotos'); @rmdir($tmp);
+        exit;
+    }
+}
