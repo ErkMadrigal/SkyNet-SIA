@@ -11,6 +11,7 @@ use CodeIgniter\RESTful\ResourceController;
  *       &depto=asipona veracruz  &inicio=01-12-2026  &fin=01-12-2028   (opcionales; estos son los valores por defecto, dd-mm-aaaa)
  *       &limite=10               (opcional, para probar con pocos)
  *       &ids=177,178,220         (opcional, solo esos empleados)
+ *       &desde_id=33078          (opcional; por defecto solo empleados con id > 33078 y con foto; 0 = todos)
  *
  * Descarga un ZIP con:  empleados.xlsx  +  fotos/<Nombres> + <Apellidos>_<000220>.jpg  (+ faltantes.txt si alguna foto no existe)
  */
@@ -66,11 +67,15 @@ class ExportHikvisionController extends ResourceController
         $ids = array_values(array_unique(array_filter(array_map('intval', preg_split('/[\s,;]+/', (string)$this->request->getGet('ids'), -1, PREG_SPLIT_NO_EMPTY)))));
         $filtroIds = $ids ? ' AND id IN (' . implode(',', $ids) . ')' : '';
 
+        // Por defecto: empleados con id > 33078 que tengan foto (desde_id=0 para traer todos)
+        $getDesde = $this->request->getGet('desde_id');
+        $desdeId  = ($getDesde === null || $getDesde === '') ? 33078 : max(0, (int)$getDesde);
+
         $sql = "SELECT id, nombre, CONCAT_WS(' ', paterno, materno) AS apellidos, fotos
                 FROM empleados
-                WHERE fotos <> '' AND fotos NOT LIKE '%default.png'" . $filtroIds . "
-                ORDER BY id DESC" . ($limite > 0 ? ' LIMIT ' . $limite : '');
-        $rows = \Config\Database::connect()->query($sql)->getResultArray();
+                WHERE id > ? AND fotos <> ''" . $filtroIds . "
+                ORDER BY id" . ($limite > 0 ? ' LIMIT ' . $limite : '');
+        $rows = \Config\Database::connect()->query($sql, [$desdeId])->getResultArray();
 
         $base = rtrim((string)env('FOTOS_PATH', FCPATH . 'fotos/'), '/\\');
         $tmp  = sys_get_temp_dir() . '/hikexp_' . bin2hex(random_bytes(6));
