@@ -8,19 +8,21 @@ use CodeIgniter\RESTful\ResourceController;
  * Exporta empleados con foto para cargarlos en Hikvision (plantilla de alta masiva).
  *
  *   GET /api/v1/mantenimiento/exportar-hikvision?key=CRON_KEY
- *       &depto=asipona veracruz  &inicio=01/12/2026  &fin=01/12/2028   (opcionales; estos son los valores por defecto)
+ *       &depto=asipona veracruz  &inicio=01-12-2026  &fin=01-12-2028   (opcionales; estos son los valores por defecto, dd-mm-aaaa)
  *       &limite=10               (opcional, para probar con pocos)
+ *       &ids=177,178,220         (opcional, solo esos empleados)
  *
- * Descarga un ZIP con:  empleados.xlsx  +  fotos/<000177>_<nombre>_<apellidos>.jpg  (+ faltantes.txt si alguna foto no existe)
+ * Descarga un ZIP con:  empleados.xlsx  +  fotos/<Nombres Apellidos>_<000220>.jpg  (+ faltantes.txt si alguna foto no existe)
  */
 class ExportHikvisionController extends ResourceController
 {
     protected $format = 'json';
 
-    private function slug(string $s): string
+    /** Nombre de archivo: conserva acentos y espacios; solo quita lo que Windows/Linux no permiten en un nombre. */
+    private function nombreArchivo(string $s): string
     {
-        $s = strtr($s, ['á'=>'a','é'=>'e','í'=>'i','ó'=>'o','ú'=>'u','ñ'=>'n','ü'=>'u','Á'=>'A','É'=>'E','Í'=>'I','Ó'=>'O','Ú'=>'U','Ñ'=>'N','Ü'=>'U']);
-        return trim((string)preg_replace('/[^A-Za-z0-9]+/', '_', $s), '_');
+        $s = (string)preg_replace('/[\x00-\x1F\x7F\\\\\/:*?"<>|]+/u', ' ', $s);
+        return trim((string)preg_replace('/\s+/u', ' ', $s));
     }
 
     /** Devuelve la imagen como JPG de hasta ~190 KB (límite de Hikvision), o null si no se puede leer. */
@@ -56,8 +58,8 @@ class ExportHikvisionController extends ResourceController
         @ini_set('memory_limit', '512M');
 
         $depto  = (string)($this->request->getGet('depto')  ?: 'asipona veracruz');
-        $inicio = (string)($this->request->getGet('inicio') ?: '01/12/2026');
-        $fin    = (string)($this->request->getGet('fin')    ?: '01/12/2028');
+        $inicio = (string)($this->request->getGet('inicio') ?: '01-12-2026');   // dd-mm-aaaa
+        $fin    = (string)($this->request->getGet('fin')    ?: '01-12-2028');
         $limite = (int)$this->request->getGet('limite');
 
         // ids=177,178,33660  -> solo esos empleados (números sin ceros a la izquierda; los ceros se aceptan y se ignoran)
@@ -99,7 +101,8 @@ class ExportHikvisionController extends ResourceController
             $r++;
 
             if ($jpg === null) { $faltan[] = "$id6 $nom $ape  ({$e['fotos']})"; continue; }
-            file_put_contents($tmp . '/fotos/' . $id6 . '_' . $this->slug($nom) . '_' . $this->slug($ape) . '.jpg', $jpg);
+            // Nombres + apellidos_numeroEmpleado.jpg   ->   Marco Alejandro Hernández Sanchez_000220.jpg
+            file_put_contents($tmp . '/fotos/' . $this->nombreArchivo($nom . ' ' . $ape) . '_' . $id6 . '.jpg', $jpg);
             $fotosOk++;
         }
         foreach (range('A', 'H') as $c) $sh->getColumnDimension($c)->setAutoSize(true);
