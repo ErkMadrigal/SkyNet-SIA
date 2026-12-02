@@ -70,6 +70,7 @@ class BiometricosGatewayController extends ResourceController
                     $idEmp = $emp ? (int)$emp['id'] : null;
                     $ins = 0;
                     if ($idEmp) {
+                        \App\Libraries\RostroOrigenLibrary::biometrico($db, $idEmp);   // primera marcación física -> rostro enrolado (biométrico)
                         $db->query('INSERT IGNORE INTO biometrico_logs (id_biometrico, id_empleado, nombre, fecha, hora, tipo, metodo, resultado, id_lote, created_at)
                                     VALUES (?,?,?,?,?,?,?,?,0,NOW())', [$no, $idEmp, $nombre, $fecha, $hora, 'evento', $metodo, 'ok']);
                         $ins = $db->affectedRows() > 0 ? 1 : 0;

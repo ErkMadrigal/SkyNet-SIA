@@ -39,7 +39,8 @@ use CodeIgniter\RESTful\ResourceController;
  *  - Cada aviso queda en la bitácora webhook_empleados_log.
  *
  *   GET  /api/v1/webhooks/empleados/estado?curp=A,B&numero=033063&id_externo=uuid   (hasta 100)
- *        ¿ya tiene rostro enrolado? Regresa rostro_enrolado, y si ya fue confirmado como migrado.
+ *        ¿ya tiene rostro enrolado? Regresa rostro_enrolado, rostro_origen ('app' | 'biometrico' | 'ambos': con qué se
+ *        enroló; 'biometrico' = su primera marcación fue en un biométrico físico) y si ya fue confirmado como migrado.
  *   GET  /api/v1/webhooks/empleados/asistencias?numero=033063&periodo=hoy|semana|quincena|mes|rango[&desde=&hasta=&fecha=]
  *        entradas y salidas de UN empleado (identificado por numero, curp o id_externo) en el periodo pedido.
  *   POST /api/v1/webhooks/empleados/confirmar   {"empleados":[{"numero_empleado":"033063","curp":"..."}]}
@@ -208,7 +209,7 @@ class WebhookEmpleadosController extends ResourceController
         try {
             $db = \Config\Database::connect();
             $b = $db->table('empleados e')
-                ->select("e.id, e.curp, e.id_externo, CONCAT_WS(' ', e.paterno, e.materno, e.nombre) AS nombre_completo, e.rostro_enrolado, e.migrado_at", false)
+                ->select("e.id, e.curp, e.id_externo, CONCAT_WS(' ', e.paterno, e.materno, e.nombre) AS nombre_completo, e.rostro_enrolado, e.migrado_at, " . \App\Libraries\RostroOrigenLibrary::sel($db, 'e') . " AS rostro_origen", false)
                 ->where('e.is_deleted', 0)->groupStart();
             $primero = true;
             foreach ([['e.id', $nums], ['e.curp', $curps], ['e.id_externo', $exts]] as [$col, $vals]) {
@@ -232,6 +233,7 @@ class WebhookEmpleadosController extends ResourceController
                 'curp'            => $r['curp'],
                 'nombre_completo' => $r['nombre_completo'],
                 'rostro_enrolado' => (int)$r['rostro_enrolado'] === 1,
+                'rostro_origen'   => $r['rostro_origen'] ?? null,   // 'app' | 'biometrico' | 'ambos' | null
                 'migrado'         => !empty($r['migrado_at']),
                 'migrado_at'      => $r['migrado_at'],
             ];
@@ -495,7 +497,7 @@ class WebhookEmpleadosController extends ResourceController
 
     private function ficha($db, int $id, string $resultado, ?string $aviso = null, bool $fotoGuardada = false): array
     {
-        $e = $db->query('SELECT e.id, e.rostro_enrolado, e.id_turno, mt.valor AS turno
+        $e = $db->query('SELECT e.id, e.rostro_enrolado, ' . \App\Libraries\RostroOrigenLibrary::sel($db, 'e') . ' AS rostro_origen, e.id_turno, mt.valor AS turno
                          FROM empleados e LEFT JOIN multicatalogo mt ON mt.id = e.id_turno WHERE e.id = ?', [$id])->getRowArray();
         $h = \App\Libraries\TurnosLibrary::horario((int)($e['id_turno'] ?? 0), (string)($e['turno'] ?? ''));
         unset($h['cruza_dia']);
@@ -505,6 +507,7 @@ class WebhookEmpleadosController extends ResourceController
             'id'              => $id,
             'numero_empleado' => str_pad((string)$id, 6, '0', STR_PAD_LEFT),
             'rostro_enrolado' => (int)($e['rostro_enrolado'] ?? 0) === 1,
+            'rostro_origen'   => $e['rostro_origen'] ?? null,   // 'app' | 'biometrico' | 'ambos' | null
             'foto_guardada'   => $fotoGuardada,
             'turno'           => $e['turno'] ?? null,
             'horario'         => $h,

@@ -1,2 +1,0 @@
--- Índices para que la campanita y los paneles de Grupo SS no se pongan lentos.
--- Si alguno marca "Duplicate key name", ese índice ya existe: ignóralo y sigue con el siguiente.

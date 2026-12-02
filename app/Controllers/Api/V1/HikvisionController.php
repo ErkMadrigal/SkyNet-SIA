@@ -80,6 +80,8 @@ class HikvisionController extends ResourceController
                         [$f['empleado_no'], $idEmp, mb_substr($f['nombre'], 0, 120), $f['fecha'], $f['hora'], 'evento', mb_substr($f['metodo'], 0, 30), 'ok']
                     );
                     $insertado = $db->affectedRows() > 0 ? 1 : 0;
+                    // Primera marcación en un biométrico físico: queda como rostro enrolado (origen biométrico)
+                    \App\Libraries\RostroOrigenLibrary::biometrico($db, $idEmp);
                     if ($insertado) \App\Libraries\ChecadasGssLibrary::tiempoReal();   // checada del biométrico -> Grupo SS al momento
                 }
             }

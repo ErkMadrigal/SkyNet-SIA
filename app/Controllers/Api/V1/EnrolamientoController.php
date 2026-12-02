@@ -59,7 +59,7 @@ class EnrolamientoController extends ResourceController
         $db->transStart();
         $db->table('empleado_rostro_embeddings')->where('id_empleado', (int)$id)->where('is_active', 1)->update(['is_active' => 0]);
         RostroAutoController::borrarExtras((int)$id);
-        $db->table('empleados')->where('id', (int)$id)->update(['rostro_enrolado' => 0]);
+        \App\Libraries\RostroOrigenLibrary::quitarApp($db, (int)$id);   // si el biométrico lo conoce, sigue enrolado como 'biometrico'
         // Links de enrolamiento sin usar ya no aplican
         $db->table('enrolamiento_tokens')->where('id_empleado', (int)$id)->where('used_at', null)->update(['expires_at' => date('Y-m-d H:i:s')]);
         $db->transComplete();
@@ -193,7 +193,7 @@ class EnrolamientoController extends ResourceController
             'id_capturista'          => $idCapturista,
             'created_at'             => date('Y-m-d H:i:s'),
         ]);
-        $db->table('empleados')->where('id', $idEmpleado)->update(['rostro_enrolado' => 1]);
+        \App\Libraries\RostroOrigenLibrary::app($db, (int)$idEmpleado);   // origen: app (o ambos si ya venía del biométrico)
         $db->transComplete();
 
         if (!$db->transStatus()) {

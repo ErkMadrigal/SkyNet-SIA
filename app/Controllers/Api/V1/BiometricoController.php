@@ -776,7 +776,7 @@ class BiometricoController extends ResourceController
             'created_at'             => date('Y-m-d H:i:s'),
         ]);
 
-        $db->table('empleados')->where('id', $idEmpleado)->update(['rostro_enrolado' => 1]);
+        \App\Libraries\RostroOrigenLibrary::app($db, (int)$idEmpleado);   // origen: app (o ambos si ya venía del biométrico)
 
         $db->transComplete();
 

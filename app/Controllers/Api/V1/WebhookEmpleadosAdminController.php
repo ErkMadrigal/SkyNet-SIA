@@ -48,7 +48,7 @@ class WebhookEmpleadosAdminController extends ResourceController
                 SELECT l.id, l.created_at, l.ip, l.evento, l.id_externo, l.curp, l.resultado, l.id_empleado, l.mensaje,
                        LEFT(l.payload, 1500) AS payload,
                        CONCAT_WS(' ', e.nombre, e.paterno, e.materno) AS empleado,
-                       e.fotos, e.rostro_enrolado, e.migrado_at, mt.valor AS turno
+                       e.fotos, e.rostro_enrolado, " . \App\Libraries\RostroOrigenLibrary::sel($db, 'e') . " AS rostro_origen, e.migrado_at, mt.valor AS turno
                 FROM webhook_empleados_log l
                 LEFT JOIN empleados e ON e.id = l.id_empleado
                 LEFT JOIN multicatalogo mt ON mt.id = e.id_turno
