@@ -12,7 +12,7 @@ use CodeIgniter\RESTful\ResourceController;
  *       &limite=10               (opcional, para probar con pocos)
  *       &ids=177,178,220         (opcional, solo esos empleados)
  *
- * Descarga un ZIP con:  empleados.xlsx  +  fotos/<Nombres Apellidos>_<000220>.jpg  (+ faltantes.txt si alguna foto no existe)
+ * Descarga un ZIP con:  empleados.xlsx  +  fotos/<Nombres> + <Apellidos>_<000220>.jpg  (+ faltantes.txt si alguna foto no existe)
  */
 class ExportHikvisionController extends ResourceController
 {
@@ -101,8 +101,8 @@ class ExportHikvisionController extends ResourceController
             $r++;
 
             if ($jpg === null) { $faltan[] = "$id6 $nom $ape  ({$e['fotos']})"; continue; }
-            // Nombres + apellidos_numeroEmpleado.jpg   ->   Marco Alejandro Hernández Sanchez_000220.jpg
-            file_put_contents($tmp . '/fotos/' . $this->nombreArchivo($nom . ' ' . $ape) . '_' . $id6 . '.jpg', $jpg);
+            // Nombres + apellidos_numeroEmpleado.jpg   ->   Marco Alejandro + Hernández Sanchez_000220.jpg  (el "+" va literal)
+            file_put_contents($tmp . '/fotos/' . $this->nombreArchivo($nom) . ' + ' . $this->nombreArchivo($ape) . '_' . $id6 . '.jpg', $jpg);
             $fotosOk++;
         }
         foreach (range('A', 'H') as $c) $sh->getColumnDimension($c)->setAutoSize(true);
