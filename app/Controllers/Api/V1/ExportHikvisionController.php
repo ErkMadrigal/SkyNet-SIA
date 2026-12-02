@@ -60,9 +60,13 @@ class ExportHikvisionController extends ResourceController
         $fin    = (string)($this->request->getGet('fin')    ?: '01/12/2028');
         $limite = (int)$this->request->getGet('limite');
 
+        // ids=177,178,33660  -> solo esos empleados (números sin ceros a la izquierda; los ceros se aceptan y se ignoran)
+        $ids = array_values(array_unique(array_filter(array_map('intval', preg_split('/[\s,;]+/', (string)$this->request->getGet('ids'), -1, PREG_SPLIT_NO_EMPTY)))));
+        $filtroIds = $ids ? ' AND id IN (' . implode(',', $ids) . ')' : '';
+
         $sql = "SELECT id, nombre, CONCAT_WS(' ', paterno, materno) AS apellidos, fotos
                 FROM empleados
-                WHERE fotos <> '' AND fotos NOT LIKE '%default.png'
+                WHERE fotos <> '' AND fotos NOT LIKE '%default.png'" . $filtroIds . "
                 ORDER BY id DESC" . ($limite > 0 ? ' LIMIT ' . $limite : '');
         $rows = \Config\Database::connect()->query($sql)->getResultArray();
 
