@@ -125,10 +125,54 @@ class AppVersionController extends ResourceController
         if ($apk === '') {
             return $this->respond(['status' => 'error', 'message' => 'APK no disponible'], 404);
         }
-        return $this->response
-            ->setHeader('Content-Type', 'application/vnd.android.package-archive')
-            ->setHeader('Content-Disposition', 'attachment; filename="kiosko_SIAG.apk"')
-            ->setHeader('Content-Length', (string) filesize($apk))
-            ->setBody(file_get_contents($apk));
+
+        // El APK pesa ~70 MB: se envía por trozos, sin buffers ni compresión (si se carga entero en memoria o el
+        // servidor lo comprime, llega cortado/alterado y el celular dice "el paquete no es válido").
+        // Acepta Range para que la descarga se pueda reanudar.
+        $size = (int) filesize($apk);
+        @ini_set('zlib.output_compression', 'Off');
+        if (function_exists('apache_setenv')) { @apache_setenv('no-gzip', '1'); }
+        while (ob_get_level() > 0) { @ob_end_clean(); }
+        @set_time_limit(0);
+
+        $inicio = 0; $fin = $size - 1; $codigo = 200;
+        $rango = (string) ($_SERVER['HTTP_RANGE'] ?? '');
+        if ($rango !== '' && preg_match('/^bytes=(\d*)-(\d*)$/', trim($rango), $m)) {
+            if ($m[1] !== '') {
+                $inicio = (int) $m[1];
+                if ($m[2] !== '') { $fin = min((int) $m[2], $size - 1); }
+            } elseif ($m[2] !== '') {
+                $inicio = max(0, $size - (int) $m[2]);
+            }
+            if ($inicio > $fin || $inicio >= $size) {
+                http_response_code(416);
+                header('Content-Range: bytes */' . $size);
+                exit;
+            }
+            $codigo = 206;
+        }
+
+        http_response_code($codigo);
+        header('Content-Type: application/vnd.android.package-archive');
+        header('Content-Disposition: attachment; filename="kiosko_SIAG.apk"');
+        header('Accept-Ranges: bytes');
+        header('Content-Encoding: identity');
+        header('Cache-Control: no-store');
+        if ($codigo === 206) { header('Content-Range: bytes ' . $inicio . '-' . $fin . '/' . $size); }
+        header('Content-Length: ' . ($fin - $inicio + 1));
+
+        $fh = fopen($apk, 'rb');
+        if ($fh === false) { exit; }
+        fseek($fh, $inicio);
+        $resta = $fin - $inicio + 1;
+        while ($resta > 0 && ! feof($fh)) {
+            $buf = fread($fh, (int) min(1048576, $resta));
+            if ($buf === false || $buf === '') { break; }
+            echo $buf;
+            $resta -= strlen($buf);
+            flush();
+        }
+        fclose($fh);
+        exit;
     }
 }

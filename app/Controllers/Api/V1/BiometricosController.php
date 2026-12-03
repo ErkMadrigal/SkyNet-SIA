@@ -32,8 +32,11 @@ class BiometricosController extends ResourceController
         if (!$this->admin()) return $this->err('Sin permiso', 403);
         $db = \Config\Database::connect();
         try {
+            // Ubicación en mapa (requiere migracion_biometricos_ubicacion.sql; sin ella se omiten esas columnas)
+            $conMapa = $db->fieldExists('latitud', 'biometricos_equipos');
+            $selMapa = $conMapa ? "q.latitud, q.longitud, q.id_servicio, q.dev_index, (SELECT s.servicio FROM servicios s WHERE s.id = q.id_servicio) AS servicio," : '';
             $rows = $db->query("
-                SELECT q.id, q.nombre, q.mac, q.ip, q.modelo, q.serie, q.ubicacion, q.notas, q.activo, q.auto_registrado,
+                SELECT q.id, q.nombre, q.mac, q.ip, q.modelo, q.serie, q.ubicacion, {$selMapa} q.notas, q.activo, q.auto_registrado,
                        q.ultimo_evento_at, q.eventos_total,
                        (SELECT COUNT(*) FROM hikvision_eventos h WHERE h.id_equipo = q.id AND h.fecha_evento >= CURDATE()) AS marcaciones_hoy,
                        (SELECT COUNT(DISTINCT h.empleado_no) FROM hikvision_eventos h WHERE h.id_equipo = q.id AND h.fecha_evento >= CURDATE()) AS personas_hoy
@@ -50,7 +53,7 @@ class BiometricosController extends ResourceController
     {
         $b = $this->request->getJSON(true) ?? [];
         $t = fn($k, $n) => ($v = trim((string)($b[$k] ?? ''))) === '' ? null : mb_substr($v, 0, $n);
-        return [
+        $d = [
             'nombre'    => $t('nombre', 120),
             'mac'       => ($m = $t('mac', 20)) ? strtolower($m) : null,
             'ip'        => $t('ip', 45),
@@ -60,6 +63,33 @@ class BiometricosController extends ResourceController
             'notas'     => $t('notas', 255),
             'activo'    => array_key_exists('activo', $b) ? ((int)(bool)$b['activo']) : 1,
         ];
+        // Ubicación en mapa y servicio (solo si ya se corrió migracion_biometricos_ubicacion.sql)
+        if (\Config\Database::connect()->fieldExists('latitud', 'biometricos_equipos')) {
+            $lat = $b['latitud'] ?? null; $lon = $b['longitud'] ?? null;
+            $ok = is_numeric($lat) && is_numeric($lon) && abs((float)$lat) <= 90 && abs((float)$lon) <= 180;
+            $d['latitud']     = $ok ? round((float)$lat, 7) : null;
+            $d['longitud']    = $ok ? round((float)$lon, 7) : null;
+            $d['id_servicio'] = isset($b['id_servicio']) && (int)$b['id_servicio'] > 0 ? (int)$b['id_servicio'] : null;
+        }
+        return $d;
+    }
+
+    /** GET biometricos/servicios: servicios con su ubicación, para elegir el servicio del equipo y centrar el mapa. */
+    public function servicios()
+    {
+        if (!$this->admin()) return $this->err('Sin permiso', 403);
+        try {
+            $rows = \Config\Database::connect()->query("
+                SELECT s.id, s.servicio,
+                       CAST(s.latitud AS DECIMAL(10,6)) AS latitud, CAST(s.longitud AS DECIMAL(10,6)) AS longitud
+                FROM servicios s
+                WHERE s.estatus = 1
+                ORDER BY s.servicio")->getResultArray();
+        } catch (\Throwable $e) {
+            log_message('error', 'Biometricos servicios: ' . $e->getMessage());
+            return $this->err('No se pudieron cargar los servicios', 500);
+        }
+        return $this->respond(['status' => 'ok', 'data' => $rows]);
     }
 
     public function crear()

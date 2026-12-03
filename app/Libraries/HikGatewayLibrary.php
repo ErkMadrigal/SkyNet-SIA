@@ -23,8 +23,51 @@ class HikGatewayLibrary
         return (string)env('HIKGW_URL', '') !== '';
     }
 
-    /** @return array<int,array{id:string,nombre:string}> */
+    /**
+     * Equipos del gateway (id = devIndex). Se leen del propio gateway, así el nombre es el que tienen allá y no hay
+     * que mantener HIKGW_DEVICES. Se guarda 60 s en caché; si el gateway no responde se usa HIKGW_DEVICES del .env.
+     * @return array<int,array{id:string,nombre:string}>
+     */
     public static function equipos(): array
+    {
+        $c = cache('hikgw_equipos');
+        if (is_array($c)) return $c;
+        $lista = [];
+        if (self::configurado()) {
+            try { $lista = self::catalogo(); } catch (\Throwable $e) { log_message('error', 'HikGW catalogo: ' . $e->getMessage()); }
+        }
+        if (!$lista) $lista = self::equiposEnv();
+        cache()->save('hikgw_equipos', $lista, 60);   // también se guarda el respaldo: evita golpear el gateway si falla
+        return $lista;
+    }
+
+    /** Lista de equipos tal como los reporta el gateway (nombre, estado, modelo, versión). */
+    public static function catalogo(): array
+    {
+        $r = self::json('', 'POST', '/ISAPI/ContentMgmt/DeviceMgmt/deviceList?format=json', ['SearchDescription' => [
+            'position' => 0, 'maxResult' => 100,
+            'Filter' => ['key' => '', 'devType' => '', 'protocolType' => ['ehomeV5'], 'devStatus' => ['online', 'offline']],
+        ]]);
+        if ($r['status'] === 401) throw new \RuntimeException('Gateway: HTTP 401');
+        $out = [];
+        foreach (($r['json']['SearchResult']['MatchList'] ?? []) as $m) {
+            $d = $m['Device'] ?? [];
+            if (empty($d['devIndex'])) continue;
+            $out[] = [
+                'id'      => (string)$d['devIndex'],
+                'nombre'  => trim((string)($d['devName'] ?? '')) ?: (string)($d['EhomeParams']['EhomeID'] ?? $d['devIndex']),
+                'online'  => ($d['devStatus'] ?? '') === 'online',
+                'modelo'  => $d['devMode'] ?? null,
+                'version' => $d['devVersion'] ?? null,
+                'ehome'   => $d['EhomeParams']['EhomeID'] ?? null,
+            ];
+        }
+        usort($out, fn($a, $b) => strcmp($a['nombre'], $b['nombre']));
+        return $out;
+    }
+
+    /** @return array<int,array{id:string,nombre:string}> */
+    private static function equiposEnv(): array
     {
         $out = [];
         foreach (explode(',', (string)env('HIKGW_DEVICES', '')) as $p) {
@@ -39,6 +82,7 @@ class HikGatewayLibrary
     private static function url(string $device, string $path): string
     {
         $base = rtrim((string)env('HIKGW_URL', ''), '/');
+        if ($device === '') return $base . $path;   // consulta general del gateway (sin equipo)
         // Modo Device Gateway: ruta ISAPI normal + ?devIndex=<id del equipo>
         $param = (string)env('HIKGW_DEVINDEX_PARAM', 'devIndex');
         if ($param !== '') {

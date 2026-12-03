@@ -12,6 +12,8 @@ use CodeIgniter\RESTful\ResourceController;
  *       &limite=10               (opcional, para probar con pocos)
  *       &ids=177,178,220         (opcional, solo esos empleados)
  *       &desde_id=33078          (opcional; por defecto solo empleados con id > 33078 y con foto; 0 = todos)
+ *       &marcar=1                (opcional; al terminar marca los exportados con enviado_hikvision_at para no repetirlos)
+ *       &incluir_enviados=1      (opcional; por defecto se omiten los ya enviados)
  *
  * Descarga un ZIP con:  empleados.xlsx  +  fotos/<Nombres> + <Apellidos>_<000220>.jpg  (+ faltantes.txt si alguna foto no existe)
  */
@@ -71,11 +73,15 @@ class ExportHikvisionController extends ResourceController
         $getDesde = $this->request->getGet('desde_id');
         $desdeId  = ($getDesde === null || $getDesde === '') ? 33078 : max(0, (int)$getDesde);
 
+        $db = \Config\Database::connect();
+        $hayBandera = $db->fieldExists('enviado_hikvision_at', 'empleados');
+        $filtroEnv  = ($hayBandera && !$this->request->getGet('incluir_enviados')) ? ' AND enviado_hikvision_at IS NULL' : '';
+
         $sql = "SELECT id, nombre, CONCAT_WS(' ', paterno, materno) AS apellidos, fotos
                 FROM empleados
-                WHERE id > ? AND fotos <> ''" . $filtroIds . "
+                WHERE id > ? AND fotos <> ''" . $filtroIds . $filtroEnv . "
                 ORDER BY id" . ($limite > 0 ? ' LIMIT ' . $limite : '');
-        $rows = \Config\Database::connect()->query($sql, [$desdeId])->getResultArray();
+        $rows = $db->query($sql, [$desdeId])->getResultArray();
 
         $base = rtrim((string)env('FOTOS_PATH', FCPATH . 'fotos/'), '/\\');
         $tmp  = sys_get_temp_dir() . '/hikexp_' . bin2hex(random_bytes(6));
@@ -88,7 +94,7 @@ class ExportHikvisionController extends ResourceController
         foreach ($cab as $i => $t) $sh->setCellValueExplicit([$i + 1, 1], $t, \PhpOffice\PhpSpreadsheet\Cell\DataType::TYPE_STRING);
         $sh->getStyle('A1:H1')->getFont()->setBold(true);
 
-        $faltan = []; $r = 2; $fotosOk = 0;
+        $faltan = []; $r = 2; $fotosOk = 0; $idsOk = [];
         $TXT = \PhpOffice\PhpSpreadsheet\Cell\DataType::TYPE_STRING;
         foreach ($rows as $e) {
             $id6 = str_pad((string)$e['id'], 6, '0', STR_PAD_LEFT);
@@ -108,7 +114,11 @@ class ExportHikvisionController extends ResourceController
             if ($jpg === null) { $faltan[] = "$id6 $nom $ape  ({$e['fotos']})"; continue; }
             // Nombres + apellidos_numeroEmpleado.jpg   ->   Marco Alejandro + Hernández Sanchez_000220.jpg  (el "+" va literal)
             file_put_contents($tmp . '/fotos/' . $this->nombreArchivo($nom) . ' + ' . $this->nombreArchivo($ape) . '_' . $id6 . '.jpg', $jpg);
-            $fotosOk++;
+            $fotosOk++; $idsOk[] = (int)$e['id'];
+        }
+        // Marca solo los que salieron con foto (los sin foto quedan pendientes)
+        if ($hayBandera && $this->request->getGet('marcar') && $idsOk) {
+            $db->query('UPDATE empleados SET enviado_hikvision_at = NOW() WHERE id IN (' . implode(',', $idsOk) . ')');
         }
         foreach (range('A', 'H') as $c) $sh->getColumnDimension($c)->setAutoSize(true);
         (new \PhpOffice\PhpSpreadsheet\Writer\Xlsx($hoja))->save($tmp . '/empleados.xlsx');

@@ -57,6 +57,9 @@ class BiometricosGatewayController extends ResourceController
             try {
                 $evs = GW::eventos($eq['id'], $desde->format('Y-m-d\TH:i:sP'), $hasta->format('Y-m-d\TH:i:sP'));
                 $detalle[$eq['nombre']] = count($evs);
+                // Equipo en biometricos_equipos (se crea/actualiza con el nombre que tiene en el gateway)
+                $serieDev = $evs ? (string)($evs[0]['_serie'] ?? '') : '';
+                $idEquipo = $this->asegurarEquipo($db, $eq, $serieDev !== '' ? $serieDev : null);
                 foreach ($evs as $e) {
                     $leidas++;
                     $no = trim((string)$e['employeeNoString']);
@@ -78,22 +81,10 @@ class BiometricosGatewayController extends ResourceController
                     // Misma persona a la misma hora = misma checada (el nombre del equipo cambia según la vía: webhook o gateway)
                     $ya = $db->query('SELECT 1 FROM hikvision_eventos WHERE empleado_no = ? AND fecha_evento = ? LIMIT 1',
                         [$no, $fecha . ' ' . $hora])->getRowArray();
-                    // Equipo por número de serie (se da de alta solo si no existe)
-                    if (!array_key_exists($serie, $idEq)) {
-                        $idEq[$serie] = null;
-                        try {
-                            $q = $db->query('SELECT id FROM biometricos_equipos WHERE serie = ? LIMIT 1', [$serie])->getRowArray();
-                            if ($q) $idEq[$serie] = (int)$q['id'];
-                            else {
-                                $db->query('INSERT INTO biometricos_equipos (nombre, serie, auto_registrado, ultimo_evento_at, eventos_total) VALUES (?,?,1,NOW(),0)', [$eq['nombre'], $serie]);
-                                $idEq[$serie] = (int)$db->insertID() ?: null;
-                            }
-                        } catch (\Throwable $x) { /* si la tabla pide MAC u otro dato, se deja sin equipo */ }
-                    }
                     if (!$ya) {
                         try {
                             $db->table('hikvision_eventos')->insert([
-                                'id_equipo' => $idEq[$serie],
+                                'id_equipo' => $idEquipo,
                                 'recibido_at' => date('Y-m-d H:i:s'), 'ip' => 'gateway', 'content_type' => 'gateway/acsevent',
                                 'empleado_no' => mb_substr($no, 0, 40), 'nombre' => $nombre, 'fecha_evento' => $fecha . ' ' . $hora,
                                 'dispositivo' => mb_substr($serie, 0, 80), 'major' => (int)($e['major'] ?? 5), 'minor' => (int)($e['minor'] ?? 0),
@@ -105,6 +96,7 @@ class BiometricosGatewayController extends ResourceController
                     if ($ins) $nuevas++;
                 }
             } catch (\Throwable $x) {
+                $this->asegurarEquipo($db, $eq, null);   // aunque esté sin conexión, el equipo queda dado de alta/actualizado
                 $errores[] = $eq['nombre'] . ': ' . $x->getMessage(); $detalle[$eq['nombre']] = 'error';
                 // Credenciales rechazadas: se corta aquí para no bloquear la cuenta del gateway con más intentos
                 if (strpos($x->getMessage(), 'HTTP 401') !== false) {   // 403 = equipo sin conexión: se sigue con los demás
@@ -122,8 +114,58 @@ class BiometricosGatewayController extends ResourceController
         if (!$this->admin()) return $this->err('Sin permiso', 403);
         if (!GW::configurado()) return $this->err('Falta configurar HIKGW_URL en el .env', 503);
         $out = [];
-        foreach (GW::equipos() as $e) $out[] = $e + GW::estado($e['id']);
+        // Si el gateway ya dijo si está en línea (lista general), no se vuelve a preguntar equipo por equipo
+        foreach (GW::equipos() as $e) $out[] = array_key_exists('online', $e) ? $e : ($e + GW::estado($e['id']));
         return $this->respond(['status' => 'ok', 'data' => $out]);
+    }
+
+    /**
+     * Crea o actualiza en biometricos_equipos cada equipo del gateway (nombre, modelo, enlace por devIndex).
+     * El nombre del equipo se maneja en el gateway: aquí se copia cada vez.
+     */
+    private function asegurarEquipo($db, array $eq, ?string $serie): ?int
+    {
+        try {
+            if (!$db->fieldExists('dev_index', 'biometricos_equipos')) {
+                // Sin la migración nueva: solo por número de serie, como antes
+                if (!$serie) return null;
+                $q = $db->query('SELECT id FROM biometricos_equipos WHERE serie = ? LIMIT 1', [$serie])->getRowArray();
+                if ($q) return (int)$q['id'];
+                $db->query('INSERT INTO biometricos_equipos (nombre, serie, auto_registrado, ultimo_evento_at, eventos_total) VALUES (?,?,1,NULL,0)', [$eq['nombre'], $serie]);
+                return (int)$db->insertID() ?: null;
+            }
+            $fila = $db->query('SELECT id, nombre, serie, modelo FROM biometricos_equipos WHERE dev_index = ? LIMIT 1', [$eq['id']])->getRowArray();
+            if (!$fila && $serie) {
+                $fila = $db->query('SELECT id, nombre, serie, modelo FROM biometricos_equipos WHERE serie = ? LIMIT 1', [$serie])->getRowArray();
+                if ($fila) $db->query('UPDATE biometricos_equipos SET dev_index = ? WHERE id = ?', [$eq['id'], $fila['id']]);
+            }
+            if (!$fila) {
+                $db->query('INSERT INTO biometricos_equipos (nombre, serie, modelo, dev_index, auto_registrado, ultimo_evento_at, eventos_total) VALUES (?,?,?,?,1,NULL,0)',
+                    [mb_substr((string)$eq['nombre'], 0, 120), $serie, $eq['modelo'] ?? null, $eq['id']]);
+                return (int)$db->insertID() ?: null;
+            }
+            $sets = []; $par = [];
+            if (trim((string)($eq['nombre'] ?? '')) !== '' && $fila['nombre'] !== $eq['nombre']) { $sets[] = 'nombre = ?'; $par[] = mb_substr((string)$eq['nombre'], 0, 120); }
+            if (!empty($eq['modelo']) && empty($fila['modelo'])) { $sets[] = 'modelo = ?'; $par[] = $eq['modelo']; }
+            if ($serie && empty($fila['serie'])) { $sets[] = 'serie = ?'; $par[] = $serie; }
+            if ($sets) { $par[] = $fila['id']; $db->query('UPDATE biometricos_equipos SET ' . implode(', ', $sets) . ' WHERE id = ?', $par); }
+            return (int)$fila['id'];
+        } catch (\Throwable $e) {
+            log_message('error', 'asegurarEquipo: ' . $e->getMessage());
+            return null;
+        }
+    }
+
+    /** POST biometricos/gw/sync-equipos: da de alta/actualiza todos los equipos del gateway (sin leer checadas). */
+    public function sincronizarEquipos()
+    {
+        if (!$this->admin()) return $this->err('Sin permiso', 403);
+        if (!GW::configurado()) return $this->respond(['status' => 'ok', 'equipos' => 0]);
+        cache()->delete('hikgw_equipos');   // lista fresca del gateway
+        $db = \Config\Database::connect();
+        $n = 0;
+        foreach (GW::equipos() as $eq) { if ($this->asegurarEquipo($db, $eq, null)) $n++; }
+        return $this->respond(['status' => 'ok', 'equipos' => $n]);
     }
 
     public function personas()

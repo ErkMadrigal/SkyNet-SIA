@@ -231,6 +231,8 @@ $routes->group('api', function ($routes) {
             $routes->get('gw/personas',    'Api\V1\BiometricosGatewayController::personas');
             $routes->post('gw/pasar',      'Api\V1\BiometricosGatewayController::pasar');
             $routes->post('gw/alta',       'Api\V1\BiometricosGatewayController::alta');
+            $routes->post('gw/sync-equipos', 'Api\V1\BiometricosGatewayController::sincronizarEquipos');
+            $routes->get('servicios',      'Api\V1\BiometricosController::servicios');
             $routes->get('equipos',        'Api\V1\BiometricosController::equipos');
             $routes->post('equipos',       'Api\V1\BiometricosController::crear');
             $routes->put('equipos/(:num)', 'Api\V1\BiometricosController::actualizar/$1');
