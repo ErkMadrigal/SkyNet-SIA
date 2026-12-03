@@ -9,7 +9,7 @@ use CodeIgniter\RESTful\ResourceController;
  *
  *   GET /api/v1/mantenimiento/exportar-hikvision?key=CRON_KEY
  *       &depto=asipona veracruz  &inicio=01-12-2026  &fin=01-12-2028   (opcionales; estos son los valores por defecto, dd-mm-aaaa)
- *       &limite=10               (opcional, para probar con pocos)
+ *       &limite=10               (opcional; por defecto 150 por lote, máximo 200)
  *       &ids=177,178,220         (opcional, solo esos empleados)
  *       &desde_id=33078          (opcional; por defecto solo empleados con id > 33078 y con foto; 0 = todos)
  *       &marcar=1                (opcional; al terminar marca los exportados con enviado_hikvision_at para no repetirlos)
@@ -63,7 +63,9 @@ class ExportHikvisionController extends ResourceController
         $depto  = (string)($this->request->getGet('depto')  ?: 'asipona veracruz');
         $inicio = (string)($this->request->getGet('inicio') ?: '01-12-2026');   // dd-mm-aaaa
         $fin    = (string)($this->request->getGet('fin')    ?: '01-12-2028');
+        // Por lote: 150 por defecto y nunca más de 200 (aunque se pida más)
         $limite = (int)$this->request->getGet('limite');
+        $limite = $limite > 0 ? min($limite, 200) : 150;
 
         // ids=177,178,33660  -> solo esos empleados (números sin ceros a la izquierda; los ceros se aceptan y se ignoran)
         $ids = array_values(array_unique(array_filter(array_map('intval', preg_split('/[\s,;]+/', (string)$this->request->getGet('ids'), -1, PREG_SPLIT_NO_EMPTY)))));
