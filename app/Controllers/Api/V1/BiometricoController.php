@@ -209,11 +209,20 @@ class BiometricoController extends ResourceController
             }
         }
 
+        // Salida real cuando el sistema ya le había puesto un cierre automático a una entrada reciente:
+        // sí tenía entrada, así que la salida real reemplaza al cierre (no se inserta otra fila).
+        $reabrirId = 0;
         if ($nuevoStatus === 2 && $lastStatus !== 1) {
-            return $this->respond([
-                'status'  => 'error',
-                'message' => 'No puedes registrar salida: sin entrada previa',
-            ], 409);
+            $cierre = null;
+            try { $cierre = $model->cierreAutomaticoReciente($idEmpleado, $ahora); } catch (\Throwable $e) { /* sin cierre */ }
+            if ($cierre) {
+                $reabrirId = (int)$cierre['id'];
+            } else {
+                return $this->respond([
+                    'status'  => 'error',
+                    'message' => 'No puedes registrar salida: sin entrada previa',
+                ], 409);
+            }
         }
 
         if ($nuevoStatus === 1 && $lastStatus === 1) {
@@ -304,6 +313,27 @@ class BiometricoController extends ResourceController
         $servicio   = $origen === 'web' ? $servicioWeb : $model->servicioMasCercano($lat, $lon, 500);
         $idServicio = (int)(($servicio['data'] ?? [])['id'] ?? 0);
 
+        if ($reabrirId > 0) {
+            // Se sustituye el cierre automático por la salida real (hora, GPS y estado reales)
+            $upd = [
+                'fecha'         => $ahora->format('Y-m-d'),
+                'hora'          => $ahora->format('H:i:s'),
+                'latitud'       => $lat,
+                'longitud'      => $lon,
+                'ip'            => $ip,
+                'id_capturista' => $idCapturista,
+                'id_ubicacion'  => $idServicio ?: null,
+                'estado_salida' => $estadoSalida ?? 'normal',
+            ];
+            if ($db->fieldExists('origen', 'asistencias')) $upd['origen'] = $origen;
+            try {
+                $db->table('asistencias')->where('id', $reabrirId)->update($upd);
+            } catch (\Throwable $e) {
+                unset($upd['estado_salida']);
+                $db->table('asistencias')->where('id', $reabrirId)->update($upd);
+            }
+            $asistencia = ['status' => 'ok', 'id' => $reabrirId];
+        } else {
         $asistencia = $model->registrarAsistencia(
             $idEmpleado, $lat, $lon, $ip,
             $nuevoStatus,
@@ -322,6 +352,7 @@ class BiometricoController extends ResourceController
                 'device_id'             => $deviceId,
             ]
         );
+        }
 
         if ($asistencia['status'] !== 'ok') {
             return $this->respond($asistencia, 500);
@@ -432,10 +463,15 @@ class BiometricoController extends ResourceController
         }
 
         if ($esSalida && $lastStatus !== 1) {
-            return $this->respond([
-                'status'  => 'error',
-                'message' => 'No puedes registrar salida: sin entrada previa',
-            ], 409);
+            // Si el sistema le cerró una entrada reciente, sí tenía entrada: puede checar su salida real
+            $cierre = null;
+            try { $cierre = $model->cierreAutomaticoReciente($idEmpleado); } catch (\Throwable $e) { /* sin cierre */ }
+            if (!$cierre) {
+                return $this->respond([
+                    'status'  => 'error',
+                    'message' => 'No puedes registrar salida: sin entrada previa',
+                ], 409);
+            }
         }
 
         // La salida ya no se bloquea por horario: si es anticipada solo se marca en el panel.

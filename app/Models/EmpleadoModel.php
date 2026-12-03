@@ -495,6 +495,36 @@ class EmpleadoModel extends Model
     }
 
     /**
+     * Si la ÚLTIMA asistencia del empleado es una salida puesta por el sistema (cierre automático)
+     * de una entrada reciente (≤ $horasMax h), devuelve esa fila. Sirve para que quien sí tenía
+     * entrada pueda checar su salida real aunque el cierre automático se le adelantó.
+     */
+    public function cierreAutomaticoReciente(int $idEmpleado, ?\DateTime $ahora = null, int $horasMax = 36): ?array
+    {
+        $tz    = new \DateTimeZone('America/Mexico_City');
+        $ahora = $ahora ?: new \DateTime('now', $tz);
+
+        $cond = [];
+        if ($this->db->fieldExists('estado_salida', 'asistencias')) $cond[] = "s.estado_salida = 'no_registrada'";
+        if ($this->db->fieldExists('origen', 'asistencias'))        $cond[] = "s.origen = 'sistema'";
+        if (!$cond) return null;
+
+        $row = $this->db->query(
+            "SELECT s.id, e.id AS id_entrada, e.fecha AS ef, e.hora AS eh
+             FROM asistencias s
+             JOIN asistencias e ON e.id = s.id_asistencia_entrada
+             WHERE s.id = (SELECT MAX(x.id) FROM asistencias x WHERE x.id_empleado = ?)
+               AND s.id_empleado = ? AND s.id_status = 2 AND (" . implode(' OR ', $cond) . ')',
+            [$idEmpleado, $idEmpleado]
+        )->getRowArray();
+        if (!$row) return null;
+
+        $entrada = new \DateTime($row['ef'] . ' ' . $row['eh'], $tz);
+        $dif = $ahora->getTimestamp() - $entrada->getTimestamp();
+        return ($dif >= -300 && $dif <= $horasMax * 3600) ? $row : null;
+    }
+
+    /**
      * Cierra entradas que se quedaron sin salida. La duración del turno se cuenta desde la
      * entrada real (12 X 12: entró 6 pm -> termina 6 am); si ya pasaron $graciaMin minutos
      * (4 h por defecto, CIERRE_GRACIA_MIN) después de ese fin, se agrega una salida a la hora

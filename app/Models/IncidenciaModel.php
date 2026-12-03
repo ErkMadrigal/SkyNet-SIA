@@ -80,10 +80,13 @@ class IncidenciaModel extends Model
                 m.valor, i.descripcion, e.curp,
                 CONCAT(e.nombre,' ',e.paterno,' ',e.materno) AS nombre,
                 i.fecha_inicio, i.fecha_final,
-                i.comprobante_nombre_original, i.comprobante_ruta
+                i.comprobante_nombre_original, i.comprobante_ruta,
+                COALESCE(NULLIF(i.id_servicio,0), e.id_ubicacion_principal) AS id_servicio,
+                s.servicio
             FROM incidencias i
             LEFT JOIN empleados e ON e.id = i.id_empleado
             LEFT JOIN multicatalogo m ON m.id = i.id_tipo_incidencia
+            LEFT JOIN servicios s ON s.id = COALESCE(NULLIF(i.id_servicio,0), e.id_ubicacion_principal)
             WHERE {$where}
             ORDER BY i.id DESC
             LIMIT 1000
