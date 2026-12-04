@@ -30,6 +30,32 @@ class ExportHikvisionController extends ResourceController
         return trim((string)preg_replace('/\s+/u', ' ', $s));
     }
 
+    /**
+     * Descarga una foto por URL, solo de los dominios permitidos (FOTOS_HOSTS en .env; por defecto arma2.com.mx).
+     * Devuelve el contenido o false si no se pudo.
+     */
+    private function descargarFoto(string $url)
+    {
+        $p = parse_url($url);
+        $host = strtolower((string)($p['host'] ?? ''));
+        if (!$host || strtolower((string)($p['scheme'] ?? '')) !== 'https') return false;
+        $permitidos = array_filter(array_map('trim', explode(',', strtolower((string)env('FOTOS_HOSTS', 'arma2.com.mx')))));
+        if (!in_array($host, $permitidos, true)) return false;
+
+        $ch = curl_init($url);
+        curl_setopt_array($ch, [
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_FOLLOWLOCATION => false,
+            CURLOPT_CONNECTTIMEOUT => 8,
+            CURLOPT_TIMEOUT        => 20,
+            CURLOPT_PROTOCOLS      => CURLPROTO_HTTPS,
+        ]);
+        $body = curl_exec($ch);
+        $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        curl_close($ch);
+        return ($body !== false && $code === 200 && $body !== '') ? $body : false;
+    }
+
     /** Devuelve la imagen como JPG de hasta ~190 KB (límite de Hikvision), o null si no se puede leer. */
     private function aJpg(string $bin): ?string
     {
@@ -129,6 +155,8 @@ class ExportHikvisionController extends ResourceController
             $nom = trim((string)$e['nombre']); $ape = trim((string)$e['apellidos']);
             $archivo = $base . '/' . rawurldecode(basename((string)parse_url((string)$e['fotos'], PHP_URL_PATH)));
             $bin = is_file($archivo) ? @file_get_contents($archivo) : false;
+            // Fotos viejas del sistema anterior (https://arma2.com.mx/SIA/app/photos/...): no están en esta carpeta, se descargan
+            if ($bin === false || $bin === '') $bin = $this->descargarFoto((string)$e['fotos']);
             $jpg = $bin !== false ? $this->aJpg($bin) : null;
 
             $sh->setCellValueExplicit([1, $r], $id6, $TXT);
