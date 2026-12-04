@@ -12,6 +12,7 @@ use CodeIgniter\RESTful\ResourceController;
  *       &limite=10               (opcional; por defecto 150 por lote, máximo 200)
  *       &ids=177,178,220         (opcional, solo esos empleados)
  *       &desde_id=33078          (opcional; por defecto solo empleados con id > 33078 y con foto; 0 = todos)
+ *       &zona=MEXIBUS LINEA 3    (opcional; solo empleados ACTIVOS de esa zona; el departamento sale con el nombre de la zona si no mandas depto)
  *       &marcar=1                (opcional; al terminar marca los exportados con enviado_hikvision_at para no repetirlos)
  *       &incluir_enviados=1      (opcional; por defecto se omiten los ya enviados)
  *
@@ -69,21 +70,34 @@ class ExportHikvisionController extends ResourceController
 
         // ids=177,178,33660  -> solo esos empleados (números sin ceros a la izquierda; los ceros se aceptan y se ignoran)
         $ids = array_values(array_unique(array_filter(array_map('intval', preg_split('/[\s,;]+/', (string)$this->request->getGet('ids'), -1, PREG_SPLIT_NO_EMPTY)))));
-        $filtroIds = $ids ? ' AND id IN (' . implode(',', $ids) . ')' : '';
+        $filtroIds = $ids ? ' AND e.id IN (' . implode(',', $ids) . ')' : '';
 
-        // Por defecto: empleados con id > 33078 que tengan foto (desde_id=0 para traer todos)
+        // zona=MEXIBUS LINEA 3 -> solo empleados ACTIVOS cuyo servicio principal es de esa zona
+        // (acepta espacios o guiones bajos; el número final debe coincidir exacto: LINEA 1 no trae LINEA 10)
+        $zona = trim((string)preg_replace('/[^A-Za-z0-9 ]+/', ' ', (string)$this->request->getGet('zona')));
+        $zona = trim((string)preg_replace('/\s+/', ' ', $zona));
+        $joinZona = ''; $filtroZona = ''; $parZona = [];
+        if ($zona !== '') {
+            $joinZona   = ' JOIN servicios s ON s.id = e.id_ubicacion_principal JOIN zonas z ON z.id = s.id_zona';
+            $filtroZona = ' AND e.estatus = 1 AND z.zona REGEXP ?';
+            $parZona[]  = implode('[ _]*', explode(' ', $zona)) . '$';
+            if (!$this->request->getGet('depto')) $depto = strtolower($zona);   // departamento = nombre de la zona
+        }
+
+        // Por defecto: empleados con id > 33078 que tengan foto (desde_id=0 para traer todos).
+        // Con zona= se trae toda la zona (desde_id=0) salvo que se pida otro valor.
         $getDesde = $this->request->getGet('desde_id');
-        $desdeId  = ($getDesde === null || $getDesde === '') ? 33078 : max(0, (int)$getDesde);
+        $desdeId  = ($getDesde === null || $getDesde === '') ? ($zona !== '' ? 0 : 33078) : max(0, (int)$getDesde);
 
         $db = \Config\Database::connect();
         $hayBandera = $db->fieldExists('enviado_hikvision_at', 'empleados');
-        $filtroEnv  = ($hayBandera && !$this->request->getGet('incluir_enviados')) ? ' AND enviado_hikvision_at IS NULL' : '';
+        $filtroEnv  = ($hayBandera && !$this->request->getGet('incluir_enviados')) ? ' AND e.enviado_hikvision_at IS NULL' : '';
 
-        $sql = "SELECT id, nombre, CONCAT_WS(' ', paterno, materno) AS apellidos, fotos
-                FROM empleados
-                WHERE id > ? AND fotos <> ''" . $filtroIds . $filtroEnv . "
-                ORDER BY id" . ($limite > 0 ? ' LIMIT ' . $limite : '');
-        $rows = $db->query($sql, [$desdeId])->getResultArray();
+        $sql = "SELECT e.id, e.nombre, CONCAT_WS(' ', e.paterno, e.materno) AS apellidos, e.fotos
+                FROM empleados e" . $joinZona . "
+                WHERE e.id > ? AND e.fotos <> ''" . $filtroIds . $filtroZona . $filtroEnv . "
+                ORDER BY e.id" . ($limite > 0 ? ' LIMIT ' . $limite : '');
+        $rows = $db->query($sql, array_merge([$desdeId], $parZona))->getResultArray();
 
         $base = rtrim((string)env('FOTOS_PATH', FCPATH . 'fotos/'), '/\\');
         $tmp  = sys_get_temp_dir() . '/hikexp_' . bin2hex(random_bytes(6));
