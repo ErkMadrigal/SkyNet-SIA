@@ -128,6 +128,7 @@ class WebhookEmpleadosController extends ResourceController
             return $this->respond(['status' => 'error', 'message' => 'Máximo 500 empleados por aviso'], 422);
         }
 
+        @set_time_limit(0);   // lotes con fotos por foto_url: cada descarga tarda; que PHP no corte a medias
         $db = \Config\Database::connect();
         $ip = $this->request->getIPAddress();
         $res = []; $resumen = ['editados' => 0, 'sin_cambios' => 0, 'errores' => 0];

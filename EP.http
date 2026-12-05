@@ -160,6 +160,25 @@ X-API-KEY: {{webhook_key}}
   "foto_url": "https://tu-plataforma.com/fotos/031669.jpg"
 }
 
+### Foto de ASIPONA (liga firmada de Grupo SS / Cloudflare R2): SIAG la descarga y guarda {CURP}.jpg
+### Revisa en la respuesta: "foto_guardada": true  y  "cambios": { "fotos": { antes, despues } }
+PUT {{base}}/webhooks/empleados/editar
+Content-Type: application/json
+X-API-KEY: {{webhook_key}}
+
+{
+  "numero_empleado": "033085",
+  "foto_url": "https://277ca5db536af02cd545edb00160f097.r2.cloudflarestorage.com/gruposs-management/employees/e9506889-7f35-4657-9dcf-480944bcd977/foto-5c7de14e-2bbb-47d5-9149-11f4eb3937e0.jpg?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=bf0ad343effcd1c967639db0d6cb1b27%2F20261205%2Fauto%2Fs3%2Faws4_request&X-Amz-Date=20261205T005737Z&X-Amz-Expires=604800&X-Amz-SignedHeaders=host&X-Amz-Signature=f0ff629188d6a9fa909346698c5f451701b49f0cbb779212d57f9af40d145d82"
+}
+
+### TODAS las fotos de ASIPONA (170) de un solo click: el cuerpo se lee del archivo (REST Client: "< ruta")
+### Si el servidor corta por tiempo, manda por partes: fotos_asipona_webhook/lote_1.json ... lote_6.json (30 c/u)
+PUT {{base}}/webhooks/empleados/editar
+Content-Type: application/json
+X-API-KEY: {{webhook_key}}
+
+< ./fotos_asipona_webhook/todos.json
+
 ### Corregir la CURP (identificado por la CURP vieja)
 PUT {{base}}/webhooks/empleados/editar
 Content-Type: application/json

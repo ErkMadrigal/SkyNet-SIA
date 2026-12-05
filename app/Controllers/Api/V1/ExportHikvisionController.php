@@ -35,13 +35,17 @@ class ExportHikvisionController extends ResourceController
      * Descarga una foto por URL, solo de los dominios permitidos (FOTOS_HOSTS en .env; por defecto arma2.com.mx).
      * Devuelve el contenido o false si no se pudo.
      */
+    /** Por qué falló la última foto (se anota en faltantes.txt). */
+    private string $motivo = '';
+
     private function descargarFoto(string $url)
     {
         $p = parse_url($url);
         $host = strtolower((string)($p['host'] ?? ''));
-        if (!$host || strtolower((string)($p['scheme'] ?? '')) !== 'https') return false;
+        if (!$host || strtolower((string)($p['scheme'] ?? '')) !== 'https') { $this->motivo = 'no es una URL https'; return false; }
         $permitidos = array_filter(array_map('trim', explode(',', strtolower((string)env('FOTOS_HOSTS', 'arma2.com.mx')))));
-        if (!in_array($host, $permitidos, true)) return false;
+        if (!in_array($host, $permitidos, true)) { $this->motivo = "dominio {$host} no permitido (agrégalo a FOTOS_HOSTS en .env)"; return false; }
+        if (!function_exists('curl_init')) { $this->motivo = 'el servidor no tiene curl'; return false; }
 
         $ch = curl_init($url);
         curl_setopt_array($ch, [
@@ -53,8 +57,12 @@ class ExportHikvisionController extends ResourceController
         ]);
         $body = curl_exec($ch);
         $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        $err  = curl_error($ch);
         curl_close($ch);
-        return ($body !== false && $code === 200 && $body !== '') ? $body : false;
+        if ($body === false)  { $this->motivo = 'no se pudo conectar: ' . ($err ?: 'sin detalle'); return false; }
+        if ($code !== 200)    { $this->motivo = 'el sitio respondió HTTP ' . $code; return false; }
+        if ($body === '')     { $this->motivo = 'respuesta vacía'; return false; }
+        return $body;
     }
 
     /** Devuelve la imagen como JPG de hasta ~190 KB (límite de Hikvision), o null si no se puede leer. */
@@ -155,10 +163,12 @@ class ExportHikvisionController extends ResourceController
             $id6 = str_pad((string)$e['id'], 6, '0', STR_PAD_LEFT);
             $nom = trim((string)$e['nombre']); $ape = trim((string)$e['apellidos']);
             $archivo = $base . '/' . rawurldecode(basename((string)parse_url((string)$e['fotos'], PHP_URL_PATH)));
+            $this->motivo = '';
             $bin = is_file($archivo) ? @file_get_contents($archivo) : false;
             // Fotos viejas del sistema anterior (https://arma2.com.mx/SIA/app/photos/...): no están en esta carpeta, se descargan
             if ($bin === false || $bin === '') $bin = $this->descargarFoto((string)$e['fotos']);
             $jpg = $bin !== false ? $this->aJpg($bin) : null;
+            if ($jpg === null && $bin !== false && $this->motivo === '') $this->motivo = 'el archivo no es una imagen válida';
 
             $sh->setCellValueExplicit([1, $r], $id6, $TXT);
             $sh->setCellValueExplicit([2, $r], $nom, $TXT);
@@ -168,7 +178,7 @@ class ExportHikvisionController extends ResourceController
             $sh->setCellValueExplicit([6, $r], $fin, $TXT);
             $r++;
 
-            if ($jpg === null) { $faltan[] = "$id6 $nom $ape  ({$e['fotos']})"; continue; }
+            if ($jpg === null) { $faltan[] = "$id6 $nom $ape  ({$e['fotos']})  -> " . ($this->motivo ?: 'sin detalle'); continue; }
             // Nombres + apellidos_numeroEmpleado.jpg   ->   Marco Alejandro + Hernández Sanchez_000220.jpg  (el "+" va literal)
             file_put_contents($tmp . '/fotos/' . $this->nombreArchivo($nom) . ' + ' . $this->nombreArchivo($ape) . '_' . $id6 . '.jpg', $jpg);
             $fotosOk++; $idsOk[] = (int)$e['id'];
