@@ -14,6 +14,7 @@ use CodeIgniter\RESTful\ResourceController;
  *       &desde_id=33078          (opcional; por defecto solo empleados con id > 33078 y con foto; 0 = todos)
  *       &zona=1                  (opcional; ID de la zona -> todos los ACTIVOS con foto de los servicios de esa zona; también acepta el nombre: MEXIBUS LINEA 3)
  *                                 el departamento sale con el nombre de la zona si no mandas depto
+ *       &solo_fotos=1            (opcional; el ZIP trae únicamente la carpeta fotos/, sin el Excel)
  *       &marcar=1                (opcional; al terminar marca los exportados con enviado_hikvision_at para no repetirlos)
  *       &incluir_enviados=1      (opcional; por defecto se omiten los ya enviados)
  *
@@ -183,7 +184,8 @@ class ExportHikvisionController extends ResourceController
         $zipPath = $tmp . '/export.zip';
         $zip = new \ZipArchive();
         $zip->open($zipPath, \ZipArchive::CREATE);
-        $zip->addFile($tmp . '/empleados.xlsx', 'empleados.xlsx');
+        $soloFotos = (bool)$this->request->getGet('solo_fotos');   // solo_fotos=1 -> el ZIP trae únicamente las fotos (sin Excel)
+        if (!$soloFotos) $zip->addFile($tmp . '/empleados.xlsx', 'empleados.xlsx');
         if ($faltan) $zip->addFile($tmp . '/faltantes.txt', 'faltantes.txt');
         foreach (glob($tmp . '/fotos/*.jpg') as $f) $zip->addFile($f, 'fotos/' . basename($f));
         $zip->close();

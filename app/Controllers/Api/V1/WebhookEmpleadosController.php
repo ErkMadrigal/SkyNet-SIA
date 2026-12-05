@@ -96,6 +96,188 @@ class WebhookEmpleadosController extends ResourceController
         return $this->respond(['status' => 'ok', 'resumen' => $resumen, 'data' => $res]);
     }
 
+    /**
+     * POST /api/v1/webhooks/empleados/editar   (también PUT / PATCH)   header X-API-KEY = WEBHOOK_EMPLEADOS_KEY
+     *
+     * Edita un empleado que YA existe (nunca crea). Un empleado, o {"empleados":[ ... ]} (máx. 500).
+     * Cómo se identifica (el primero que venga):  numero_empleado  |  id_externo  |  curp_actual
+     * Solo se cambia lo que se manda; lo que no viene no se toca. Campos editables:
+     *   nombre, paterno, materno   (o nombre_completo "PATERNO MATERNO NOMBRE(S)")
+     *   curp            la CURP NUEVA (18 caracteres; si ya la tiene otro empleado se rechaza)
+     *   rfc, nss
+     *   turno ("12x12", "24 X 24"...) o id_turno
+     *   estatus         "activo" | "inactivo"  (o 1 | 0, true | false)
+     *   id_ubicacion_principal   id del servicio
+     *   acceso_biometrico        1 | 0
+     *   id_externo, id_biometrico
+     *   foto (base64) o foto_url
+     * La respuesta trae "cambios": {campo: {antes, despues}} con lo que realmente cambió ("sin_cambios" si no hubo nada).
+     * Cada aviso queda en la bitácora webhook_empleados_log.
+     */
+    public function editar()
+    {
+        if (!$this->autorizado()) {
+            return $this->respond(['status' => 'error', 'message' => 'API Key inválida o no proporcionada'], 401);
+        }
+        $json = $this->request->getJSON(true);
+        if (!is_array($json) || !$json) {
+            return $this->respond(['status' => 'error', 'message' => 'Se esperaba un JSON con el empleado o con "empleados": [...]'], 422);
+        }
+        $items = isset($json['empleados']) && is_array($json['empleados']) ? $json['empleados'] : [$json];
+        if (count($items) > 500) {
+            return $this->respond(['status' => 'error', 'message' => 'Máximo 500 empleados por aviso'], 422);
+        }
+
+        $db = \Config\Database::connect();
+        $ip = $this->request->getIPAddress();
+        $res = []; $resumen = ['editados' => 0, 'sin_cambios' => 0, 'errores' => 0];
+        foreach ($items as $i => $it) {
+            if (is_array($it) && empty($it['evento'])) $it['evento'] = 'empleado.editado';
+            $r = is_array($it) ? $this->editarUno($db, $it) : ['resultado' => 'error', 'mensaje' => 'Elemento inválido'];
+            $r['indice'] = $i;
+            $this->bitacora($db, $ip, is_array($it) ? $it : [], $r);
+            if ($r['resultado'] === 'editado') $resumen['editados']++;
+            elseif ($r['resultado'] === 'sin_cambios') $resumen['sin_cambios']++;
+            else $resumen['errores']++;
+            $res[] = $r;
+        }
+        return $this->respond(['status' => 'ok', 'resumen' => $resumen, 'data' => $res]);
+    }
+
+    private function editarUno($db, array $it): array
+    {
+        try {
+            // ── Quién es ──
+            $numRaw = $it['numero_empleado'] ?? ($it['numero'] ?? null);
+            $idExt  = isset($it['id_externo']) && $it['id_externo'] !== '' ? mb_substr((string)$it['id_externo'], 0, 60) : null;
+            $curpAct = strtoupper(preg_replace('/[^A-Za-z0-9]/', '', (string)($it['curp_actual'] ?? '')));
+            $emp = null;
+            if ($numRaw !== null && trim((string)$numRaw) !== '') {
+                $n = (int)preg_replace('/\D/', '', (string)$numRaw);
+                if ($n <= 0) return ['resultado' => 'error', 'mensaje' => 'numero_empleado inválido'];
+                $emp = $db->query('SELECT * FROM empleados WHERE id = ? AND is_deleted = 0 LIMIT 1', [$n])->getRowArray();
+            } elseif ($idExt !== null) {
+                $emp = $db->query('SELECT * FROM empleados WHERE id_externo = ? AND is_deleted = 0 LIMIT 1', [$idExt])->getRowArray();
+            } elseif ($curpAct !== '') {
+                $emp = $db->query('SELECT * FROM empleados WHERE curp = ? AND is_deleted = 0 ORDER BY id DESC LIMIT 1', [$curpAct])->getRowArray();
+            } else {
+                return ['resultado' => 'error', 'mensaje' => 'Manda numero_empleado, id_externo o curp_actual para identificar al empleado'];
+            }
+            if (!$emp) return ['resultado' => 'error', 'mensaje' => 'No se encontró el empleado'];
+            $id = (int)$emp['id'];
+            $col = fn(string $c) => $db->fieldExists($c, 'empleados');
+            $set = []; $aviso = null;
+
+            // ── Nombre ──
+            $tieneNombre = array_key_exists('nombre', $it) || array_key_exists('paterno', $it) || array_key_exists('materno', $it);
+            if (!$tieneNombre && trim((string)($it['nombre_completo'] ?? '')) !== '') {
+                [$n1, $p1, $m1] = $this->partirNombre((string)$it['nombre_completo']);
+                $it['nombre'] = $n1; $it['paterno'] = $p1; $it['materno'] = $m1;
+            }
+            if (array_key_exists('nombre', $it)) {
+                $v = trim((string)$it['nombre']);
+                if ($v === '') return ['resultado' => 'error', 'mensaje' => 'El nombre no puede ir vacío', 'id' => $id];
+                $set['nombre'] = $v;
+            }
+            if (array_key_exists('paterno', $it)) {
+                $v = trim((string)$it['paterno']);
+                if ($v === '') return ['resultado' => 'error', 'mensaje' => 'El apellido paterno no puede ir vacío', 'id' => $id];
+                $set['paterno'] = $v;
+            }
+            if (array_key_exists('materno', $it)) $set['materno'] = trim((string)$it['materno']);   // puede ir vacío
+
+            // ── CURP nueva ──
+            $curpFinal = strtoupper((string)$emp['curp']);
+            if (array_key_exists('curp', $it) && trim((string)$it['curp']) !== '') {
+                $c = strtoupper(preg_replace('/[^A-Za-z0-9]/', '', (string)$it['curp']));
+                if (strlen($c) !== 18) return ['resultado' => 'error', 'mensaje' => 'CURP inválida (debe tener 18 caracteres)', 'id' => $id];
+                $otro = $db->query('SELECT id FROM empleados WHERE curp = ? AND id <> ? AND is_deleted = 0 LIMIT 1', [$c, $id])->getRowArray();
+                if ($otro) return ['resultado' => 'error', 'mensaje' => 'Esa CURP ya la tiene el empleado ' . str_pad((string)$otro['id'], 6, '0', STR_PAD_LEFT), 'id' => $id];
+                $set['curp'] = $c; $curpFinal = $c;
+            }
+
+            // ── RFC / NSS ──
+            foreach (['rfc', 'nss'] as $k) {
+                if (array_key_exists($k, $it) && $col($k)) $set[$k] = strtoupper(mb_substr(trim((string)$it[$k]), 0, 20));
+            }
+
+            // ── Turno ──
+            $turno = isset($it['id_turno']) && (int)$it['id_turno'] > 0 ? (int)$it['id_turno'] : null;
+            if ($turno === null && trim((string)($it['turno'] ?? '')) !== '') {
+                $turno = $this->turnoPorTexto($db, (string)$it['turno']);
+                if ($turno === null) $aviso = 'Turno no reconocido: "' . mb_substr((string)$it['turno'], 0, 40) . '". No se cambió el turno.';
+            }
+            if ($turno !== null) $set['id_turno'] = $turno;
+
+            // ── Activo / inactivo ──
+            if (array_key_exists('estatus', $it)) {
+                $e = $it['estatus'];
+                $t = is_string($e) ? strtolower(trim($e)) : $e;
+                if (in_array($t, [1, '1', true, 'activo', 'alta', 'true'], true))       $set['estatus'] = 1;
+                elseif (in_array($t, [0, '0', false, 'inactivo', 'baja', 'false'], true)) $set['estatus'] = 0;
+                else return ['resultado' => 'error', 'mensaje' => 'estatus inválido: usa "activo" o "inactivo" (o 1 / 0)', 'id' => $id];
+            }
+
+            // ── Servicio principal ──
+            if (array_key_exists('id_ubicacion_principal', $it) && $col('id_ubicacion_principal')) {
+                $s = (int)$it['id_ubicacion_principal'];
+                if ($s <= 0 || !$db->query('SELECT id FROM servicios WHERE id = ? LIMIT 1', [$s])->getRowArray()) {
+                    return ['resultado' => 'error', 'mensaje' => 'id_ubicacion_principal: ese servicio no existe', 'id' => $id];
+                }
+                $set['id_ubicacion_principal'] = $s;
+            }
+
+            // ── Acceso biométrico ──
+            if (array_key_exists('acceso_biometrico', $it) && $col('acceso_biometrico')) {
+                $a = $it['acceso_biometrico'];
+                $set['acceso_biometrico'] = in_array(is_string($a) ? strtolower(trim($a)) : $a, [1, '1', true, 'true', 'si', 'sí'], true) ? 1 : 0;
+            }
+
+            // ── Identificadores externos ──
+            if ($idExt !== null && $col('id_externo') && ($emp['id_externo'] ?? null) !== $idExt && isset($it['numero_empleado'])) {
+                $otro = $db->query('SELECT id FROM empleados WHERE id_externo = ? AND id <> ? LIMIT 1', [$idExt, $id])->getRowArray();
+                if ($otro) return ['resultado' => 'error', 'mensaje' => 'Ese id_externo ya lo tiene otro empleado', 'id' => $id];
+                $set['id_externo'] = $idExt;
+            }
+            if (array_key_exists('id_biometrico', $it) && $col('id_biometrico')) {
+                $b = mb_substr(trim((string)$it['id_biometrico']), 0, 40);
+                if ($b !== '') {
+                    $otro = $db->query('SELECT id FROM empleados WHERE id_biometrico = ? AND id <> ? LIMIT 1', [$b, $id])->getRowArray();
+                    if ($otro) return ['resultado' => 'error', 'mensaje' => 'Ese id_biometrico ya lo tiene el empleado ' . str_pad((string)$otro['id'], 6, '0', STR_PAD_LEFT), 'id' => $id];
+                }
+                $set['id_biometrico'] = $b === '' ? null : $b;
+            }
+
+            // ── Foto ──
+            $fotoGuardada = false;
+            if (!empty($it['foto']) || !empty($it['foto_url'])) {
+                [$urlFoto, $avisoFoto] = $this->guardarFoto($it, $curpFinal);
+                if ($urlFoto !== null) { $set['fotos'] = $urlFoto; $fotoGuardada = true; }
+                $aviso = $aviso ?? $avisoFoto;
+            }
+
+            // ── Solo lo que de verdad cambió ──
+            $cambios = [];
+            foreach ($set as $c => $nuevo) {
+                $antes = $emp[$c] ?? null;
+                if ((string)$antes === (string)$nuevo) { unset($set[$c]); continue; }
+                $cambios[$c] = ['antes' => $antes, 'despues' => $nuevo];
+            }
+            if (!$set) {
+                return ['resultado' => 'sin_cambios', 'aviso' => $aviso, 'id' => $id, 'numero_empleado' => str_pad((string)$id, 6, '0', STR_PAD_LEFT)];
+            }
+            $set['updated_at'] = \App\Libraries\TiempoLibrary::ahora();
+            $db->table('empleados')->where('id', $id)->update($set);
+
+            $r = $this->ficha($db, $id, 'editado', $aviso, $fotoGuardada);
+            $r['cambios'] = $cambios;
+            return $r;
+        } catch (\Throwable $e) {
+            log_message('error', 'Webhook editar empleado: ' . $e->getMessage());
+            return ['resultado' => 'error', 'mensaje' => 'Error al guardar el cambio'];
+        }
+    }
+
     private function procesar($db, array $it, string $hoy, int $creadoPor): array
     {
         try {

@@ -99,6 +99,106 @@ X-API-KEY: {{webhook_key}}
 }
 
 
+# ════════════════════════════════════════════════════════════
+#  WEBHOOK — EDITAR un empleado que ya existe (misma key; nunca crea)
+#  Identifica con: numero_empleado | id_externo | curp_actual
+#  Solo cambia lo que mandas. Editables: nombre, paterno, materno (o nombre_completo),
+#  curp (la nueva), rfc, nss, turno / id_turno, estatus ("activo"|"inactivo"),
+#  id_ubicacion_principal, acceso_biometrico, id_externo, id_biometrico, foto_url (o foto base64)
+#  Responde "cambios" con el antes/después, o "sin_cambios".
+# ════════════════════════════════════════════════════════════
+
+### Editar el nombre
+PUT {{base}}/webhooks/empleados/editar
+Content-Type: application/json
+X-API-KEY: {{webhook_key}}
+
+{
+  "numero_empleado": "031669",
+  "nombre": "THAILY",
+  "paterno": "GONZALEZ",
+  "materno": "GALVAN"
+}
+
+### Editar el nombre con nombre_completo (orden: paterno materno nombre)
+PUT {{base}}/webhooks/empleados/editar
+Content-Type: application/json
+X-API-KEY: {{webhook_key}}
+
+{
+  "numero_empleado": "031669",
+  "nombre_completo": "GONZALEZ GALVAN THAILY"
+}
+
+### Dar de baja (inactivo)
+PUT {{base}}/webhooks/empleados/editar
+Content-Type: application/json
+X-API-KEY: {{webhook_key}}
+
+{
+  "numero_empleado": "031669",
+  "estatus": "inactivo"
+}
+
+### Reactivar
+PUT {{base}}/webhooks/empleados/editar
+Content-Type: application/json
+X-API-KEY: {{webhook_key}}
+
+{
+  "numero_empleado": "031669",
+  "estatus": "activo"
+}
+
+### Cambiar solo la foto (SIAG descarga la URL; jpg/png, máx. 5 MB)
+PUT {{base}}/webhooks/empleados/editar
+Content-Type: application/json
+X-API-KEY: {{webhook_key}}
+
+{
+  "numero_empleado": "031669",
+  "foto_url": "https://tu-plataforma.com/fotos/031669.jpg"
+}
+
+### Corregir la CURP (identificado por la CURP vieja)
+PUT {{base}}/webhooks/empleados/editar
+Content-Type: application/json
+X-API-KEY: {{webhook_key}}
+
+{
+  "curp_actual": "GOGT900101MVZNRL09",
+  "curp": "GOGT900101MVZNRL08"
+}
+
+### Varios cambios a la vez
+PUT {{base}}/webhooks/empleados/editar
+Content-Type: application/json
+X-API-KEY: {{webhook_key}}
+
+{
+  "numero_empleado": "031669",
+  "nombre": "THAILY",
+  "paterno": "GONZALEZ",
+  "turno": "12x12",
+  "id_ubicacion_principal": 245,
+  "foto_url": "https://tu-plataforma.com/fotos/031669.jpg",
+  "estatus": "activo"
+}
+
+### Varios empleados en un solo aviso (máx. 500)
+PUT {{base}}/webhooks/empleados/editar
+Content-Type: application/json
+X-API-KEY: {{webhook_key}}
+
+{
+  "empleados": [
+    { "numero_empleado": "031669", "estatus": "inactivo" },
+    { "numero_empleado": "030145", "foto_url": "https://tu-plataforma.com/fotos/030145.jpg" },
+    { "numero_empleado": "030458", "nombre": "CECILIA", "paterno": "ROMERO" }
+  ]
+}
+
+
 ### Entradas y salidas de un empleado: hoy
 GET {{base}}/webhooks/empleados/asistencias?numero=031669&periodo=hoy
 X-API-KEY: {{webhook_key}}
