@@ -218,13 +218,23 @@ class HikGatewayLibrary
         if ($r['status'] !== 200) throw new \RuntimeException('alta: HTTP ' . $r['status'] . ' ' . substr($r['body'], 0, 150));
         if (!$foto) return 'sin rostro';
 
-        $b = '----siag' . bin2hex(random_bytes(8));
-        $meta = json_encode(['faceLibType' => 'blackFD', 'FDID' => '1', 'FPID' => $no]);
-        $body = "--$b\r\nContent-Disposition: form-data; name=\"FaceDataRecord\"\r\nContent-Type: application/json\r\n\r\n$meta\r\n"
-              . "--$b\r\nContent-Disposition: form-data; name=\"FaceImage\"; filename=\"f.jpg\"\r\nContent-Type: image/jpeg\r\n\r\n"
-              . $foto . "\r\n--$b--\r\n";
-        $f = self::isapi($device, 'POST', '/ISAPI/Intelligent/FDLib/FaceDataRecord?format=json', $body, ['Content-Type: multipart/form-data; boundary=' . $b]);
-        if ($f['status'] !== 200) throw new \RuntimeException('rostro: HTTP ' . $f['status'] . ' ' . substr($f['body'], 0, 150));
-        return 'ok';
+        // Algunos firmware (V4.4x+) exigen Content-Length en cada parte del multipart; sin él responden 400 "badJsonFormat".
+        // Si falla el alta del rostro, se reintenta por FDSetUp (modificar) por si la persona ya tenía rostro.
+        $intentos = [
+            ['POST', '/ISAPI/Intelligent/FDLib/FaceDataRecord?format=json', ['faceLibType' => 'blackFD', 'FDID' => '1', 'FPID' => $no]],
+            ['PUT',  '/ISAPI/Intelligent/FDLib/FDSetUp?format=json',        ['faceLibType' => 'blackFD', 'FDID' => '1', 'FPID' => $no, 'deleteFP' => false]],
+        ];
+        $errores = [];
+        foreach ($intentos as [$metodo, $ruta, $metaArr]) {
+            $b = '----siag' . bin2hex(random_bytes(8));
+            $meta = json_encode($metaArr);
+            $body = "--$b\r\nContent-Disposition: form-data; name=\"FaceDataRecord\";\r\nContent-Type: application/json\r\nContent-Length: " . strlen($meta) . "\r\n\r\n$meta\r\n"
+                  . "--$b\r\nContent-Disposition: form-data; name=\"FaceImage\";\r\nContent-Type: image/jpeg\r\nContent-Length: " . strlen($foto) . "\r\n\r\n"
+                  . $foto . "\r\n--$b--\r\n";
+            $f = self::isapi($device, $metodo, $ruta, $body, ['Content-Type: multipart/form-data; boundary=' . $b]);
+            if ($f['status'] === 200) return 'ok';
+            $errores[] = $metodo . ' HTTP ' . $f['status'] . ' ' . substr($f['body'], 0, 120);
+        }
+        throw new \RuntimeException('rostro: ' . implode(' | ', $errores));
     }
 }
