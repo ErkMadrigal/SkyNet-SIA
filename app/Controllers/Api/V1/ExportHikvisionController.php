@@ -14,7 +14,8 @@ use CodeIgniter\RESTful\ResourceController;
  *       &desde_id=33078          (opcional; por defecto solo empleados con id > 33078 y con foto; 0 = todos)
  *       &zona=1                  (opcional; ID de la zona -> todos los ACTIVOS con foto de los servicios de esa zona; también acepta el nombre: MEXIBUS LINEA 3)
  *                                 el departamento sale con el nombre de la zona si no mandas depto
- *       &solo_fotos=1            (opcional; el ZIP trae únicamente la carpeta fotos/, sin el Excel)
+ *       &enviados_desde=2026-12-06  (opcional; vuelve a bajar los que se MARCARON como enviados ese día en adelante; para la 2ª tanda usa &desde_id=<último ID de la 1ª>)
+ *       &solo_fotos=1           (opcional; el ZIP trae únicamente la carpeta fotos/, sin el Excel)
  *       &marcar=1                (opcional; al terminar marca los exportados con enviado_hikvision_at para no repetirlos)
  *       &incluir_enviados=1      (opcional; por defecto se omiten los ya enviados)
  *
@@ -133,13 +134,20 @@ class ExportHikvisionController extends ResourceController
         $db = \Config\Database::connect();
         $hayBandera = $db->fieldExists('enviado_hikvision_at', 'empleados');
         $filtroEnv  = ($hayBandera && !$this->request->getGet('incluir_enviados')) ? ' AND e.enviado_hikvision_at IS NULL' : '';
+        // enviados_desde=2026-12-06 -> los que se MARCARON como enviados ese día en adelante (para volver a bajar un lote)
+        $parEnv = [];
+        $envDesde = (string)$this->request->getGet('enviados_desde');
+        if ($hayBandera && preg_match('/^\d{4}-\d{2}-\d{2}$/', $envDesde)) {
+            $filtroEnv = ' AND e.enviado_hikvision_at >= ?';
+            $parEnv[]  = $envDesde . ' 00:00:00';
+        }
 
         $sql = "SELECT e.id, e.nombre, CONCAT_WS(' ', e.paterno, e.materno) AS apellidos, e.fotos"
                 . ($zona !== '' ? ', z.zona AS zona_nombre' : '') . "
                 FROM empleados e" . $joinZona . "
                 WHERE e.id > ? AND e.fotos IS NOT NULL AND e.fotos <> ''" . $filtroIds . $filtroZona . $filtroEnv . "
                 ORDER BY e.id" . ($limite > 0 ? ' LIMIT ' . $limite : '');
-        $rows = $db->query($sql, array_merge([$desdeId], $parZona))->getResultArray();
+        $rows = $db->query($sql, array_merge([$desdeId], $parZona, $parEnv))->getResultArray();
 
         // Departamento = nombre de la zona (en minúsculas) si no se mandó depto
         if ($zona !== '' && !$this->request->getGet('depto') && $rows && !empty($rows[0]['zona_nombre'])) {
