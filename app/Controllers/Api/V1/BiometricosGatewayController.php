@@ -257,6 +257,89 @@ class BiometricosGatewayController extends ResourceController
         return $this->respond(['status' => 'ok', 'id_biometrico' => $no, 'data' => $res]);
     }
 
+    /** Reduce/convierte a JPG de hasta ~190 KB (el equipo rechaza archivos más grandes). */
+    private function jpegParaEquipo(string $bin): ?string
+    {
+        $img = @imagecreatefromstring($bin);
+        if (!$img) return null;
+        $w = imagesx($img); $h = imagesy($img); $max = 800;
+        if (max($w, $h) > $max) {
+            $k = $max / max($w, $h);
+            $n = imagecreatetruecolor((int)round($w * $k), (int)round($h * $k));
+            imagecopyresampled($n, $img, 0, 0, 0, 0, imagesx($n), imagesy($n), $w, $h);
+            imagedestroy($img); $img = $n;
+        }
+        $foto = '';
+        for ($q = 88; $q >= 40; $q -= 12) {
+            ob_start(); imagejpeg($img, null, $q); $foto = (string)ob_get_clean();
+            if (strlen($foto) <= 190000) break;
+        }
+        imagedestroy($img);
+        return $foto;
+    }
+
+    /** Foto guardada del empleado: archivo local (FOTOS_PATH) o descarga https de un dominio permitido. */
+    private function fotoGuardada(string $url): ?string
+    {
+        if ($url === '') return null;
+        $base = rtrim((string)env('FOTOS_PATH', FCPATH . 'fotos/'), '/\\');
+        $archivo = $base . '/' . rawurldecode(basename((string)parse_url($url, PHP_URL_PATH)));
+        if (is_file($archivo)) { $b = @file_get_contents($archivo); if ($b !== false && $b !== '') return $b; }
+        $p = parse_url($url);
+        if (strtolower((string)($p['scheme'] ?? '')) !== 'https') return null;
+        $host = strtolower((string)($p['host'] ?? ''));
+        $permitidos = array_filter(array_map('trim', explode(',', strtolower((string)env('FOTOS_HOSTS', 'arma2.com.mx')))));
+        $propio = strtolower((string)parse_url((string)env('FOTOS_URL', ''), PHP_URL_HOST));
+        if ($propio !== '') $permitidos[] = $propio;
+        if (!in_array($host, $permitidos, true)) return null;
+        $ch = curl_init($url);
+        curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 20, CURLOPT_FOLLOWLOCATION => false, CURLOPT_MAXFILESIZE => 5 * 1024 * 1024]);
+        $b = curl_exec($ch); $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE); curl_close($ch);
+        return ($b !== false && $code === 200 && $b !== '') ? (string)$b : null;
+    }
+
+    /** POST biometricos/gw/enviar  { id_empleado, destinos:[device] }: manda al empleado con su foto guardada a los equipos elegidos. */
+    public function enviar()
+    {
+        if (!$this->admin()) return $this->err('Sin permiso', 403);
+        $b = $this->request->getJSON(true) ?: [];
+        $idEmp = (int)($b['id_empleado'] ?? 0);
+        $dest = array_values(array_filter(array_map('strval', (array)($b['destinos'] ?? []))));
+        if ($idEmp <= 0 || !$dest) return $this->err('Elige el equipo');
+        foreach ($dest as $d) if (!$this->validoDevice($d)) return $this->err('Equipo no válido');
+
+        $db = \Config\Database::connect();
+        $emp = $db->query('SELECT id, nombre, paterno, id_biometrico, fotos FROM empleados WHERE id = ? AND estatus = 1', [$idEmp])->getRowArray();
+        if (!$emp) return $this->err('Empleado no encontrado o inactivo', 404);
+        $no = trim((string)($emp['id_biometrico'] ?? '')) ?: str_pad((string)$idEmp, 6, '0', STR_PAD_LEFT);
+        $choque = $db->query('SELECT id FROM empleados WHERE id_biometrico = ? AND id <> ? LIMIT 1', [$no, $idEmp])->getRowArray();
+        if ($choque) return $this->err("El ID $no ya lo tiene otro empleado", 422);
+
+        $bin = $this->fotoGuardada((string)($emp['fotos'] ?? ''));
+        if ($bin === null) return $this->err('No se pudo leer la foto guardada del empleado (revisa que exista y que su dominio esté permitido)', 422);
+        $foto = $this->jpegParaEquipo($bin);
+        if (!$foto) return $this->err('La foto no es una imagen válida', 422);
+
+        $nombre = trim(($emp['nombre'] ?? '') . ' ' . ($emp['paterno'] ?? ''));
+        $nombre = strtr($nombre, ['á'=>'a','é'=>'e','í'=>'i','ó'=>'o','ú'=>'u','ñ'=>'n','ü'=>'u','Á'=>'A','É'=>'E','Í'=>'I','Ó'=>'O','Ú'=>'U','Ñ'=>'N','Ü'=>'U']);
+        $nombre = mb_substr($nombre, 0, 32);
+
+        @set_time_limit(180);
+        $res = []; $alguno = false;
+        foreach ($dest as $d) {
+            try { $res[] = ['no' => $no, 'nombre' => $nombre, 'destino' => $d, 'resultado' => GW::subir($d, ['employeeNo' => $no, 'name' => $nombre], $foto)]; $alguno = true; }
+            catch (\Throwable $e) { $res[] = ['no' => $no, 'nombre' => $nombre, 'destino' => $d, 'error' => $e->getMessage()]; }
+        }
+        if ($alguno) {
+            $db->query('UPDATE empleados SET id_biometrico = ? WHERE id = ?', [$no, $idEmp]);
+            try {
+                $u = $this->request->jwtUser;
+                \App\Libraries\AuditLibrary::log((int)($u->id ?? 0), 'biometricos_alta', 'empleados', (string)$idEmp, "Envío a biométrico(s) " . implode(',', $dest) . " con ID $no");
+            } catch (\Throwable $e) {}
+        }
+        return $this->respond(['status' => 'ok', 'id_biometrico' => $no, 'data' => $res]);
+    }
+
     public function pasar()
     {
         if (!$this->admin()) return $this->err('Sin permiso', 403);
