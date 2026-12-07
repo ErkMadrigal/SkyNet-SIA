@@ -129,11 +129,12 @@ class ExportHikvisionController extends ResourceController
         // Por defecto: empleados con id > 33078 que tengan foto (desde_id=0 para traer todos).
         // Con zona= se trae toda la zona (desde_id=0) salvo que se pida otro valor.
         $getDesde = $this->request->getGet('desde_id');
-        $desdeId  = ($getDesde === null || $getDesde === '') ? ($zona !== '' ? 0 : 33078) : max(0, (int)$getDesde);
+        $desdeId  = ($getDesde === null || $getDesde === '') ? (($zona !== '' || $ids) ? 0 : 33078) : max(0, (int)$getDesde);
 
         $db = \Config\Database::connect();
         $hayBandera = $db->fieldExists('enviado_hikvision_at', 'empleados');
-        $filtroEnv  = ($hayBandera && !$this->request->getGet('incluir_enviados')) ? ' AND e.enviado_hikvision_at IS NULL' : '';
+        // Con ids= se bajan esos empleados aunque ya estén marcados como enviados
+        $filtroEnv  = ($hayBandera && !$ids && !$this->request->getGet('incluir_enviados')) ? ' AND e.enviado_hikvision_at IS NULL' : '';
         // enviados_desde=2026-12-06 -> los que se MARCARON como enviados ese día en adelante (para volver a bajar un lote)
         $parEnv = [];
         $envDesde = (string)$this->request->getGet('enviados_desde');
