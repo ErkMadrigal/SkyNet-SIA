@@ -218,6 +218,23 @@ X-API-KEY: {{webhook_key}}
 }
 
 
+# ════════════════════════════════════════════════════════════
+#  CHECADAS → GRUPO SS (cron enviar-checadas; llave CRON_KEY, la misma de los demás mantenimientos)
+# ════════════════════════════════════════════════════════════
+@cron_key = PON_AQUI_TU_CRON_KEY
+
+### ¿Está configurado y cómo va la cola? (por_estado: pendiente, enviada, rechazada, omitida, sin_sede, reintento… + motivos)
+GET {{base}}/mantenimiento/gss-resumen?key={{cron_key}}
+
+### Correr el envío ahora (lo mismo que hace el cron cada 5 min): encola lo nuevo y manda
+GET {{base}}/mantenimiento/enviar-checadas?key={{cron_key}}
+
+### Mapear sedes (simulación) / mandar coordenadas de sedes ya mapeadas (simulación)
+GET {{base}}/mantenimiento/gss-mapear-sedes?key={{cron_key}}&simular=1&limite=100
+
+###
+GET {{base}}/mantenimiento/gss-enviar-coordenadas?key={{cron_key}}&simular=1&limite=50
+
 ### Entradas y salidas de un empleado: hoy
 GET {{base}}/webhooks/empleados/asistencias?numero=031669&periodo=hoy
 X-API-KEY: {{webhook_key}}

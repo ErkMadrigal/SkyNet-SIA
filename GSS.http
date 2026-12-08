@@ -16,9 +16,6 @@
 @key  = {{key_prod}}
 
 
-
-
-
 ###
 
 POST https://api.grupo-ss.mx/api/external/v1/webhooks/check-ins
@@ -48,7 +45,7 @@ Content-Type: application/json
 
 ### 1. Buscar sede (por nombre, código o id; mínimo 3 caracteres)
 # @name buscar
-GET {{base}}/api/external/v1/sites?q=sede%20test&limit=10
+GET {{base}}/api/external/v1/sites?q=ADOLFO%20LOPEZ%20MATEOS&limit=10
 X-Api-Key: {{key}}
 
 
@@ -66,7 +63,7 @@ Content-Type: application/json
 
 {
   "points": [
-    { "name": "Recinto Portuario de Veracruz", "latitude": 19.3388791, "longitude": -99.7347158 }
+    { "name": "CENTRO CULTURAL GOMEZ PALACIO", "latitude": 25.551072, "longitude": -103.500376 }
   ]
 }
 

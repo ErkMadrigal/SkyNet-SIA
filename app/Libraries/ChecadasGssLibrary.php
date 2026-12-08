@@ -92,6 +92,23 @@ class ChecadasGssLibrary
                            [(int)$r['id'], $r['fecha'], $r['hora']]);
                 continue;
             }
+            // ASIPONA: solo se manda la ENTRADA y la SALIDA de cada turno (Mañana 6-14, Tarde 14-22, Noche 22-6);
+            // las demás marcaciones (por cada puerta que cruza) quedan 'omitida' y no se envían
+            if (self::esAsipona($db, (int)$r['id_empleado'])) {
+                [$tA, $lateA, $motivoA] = self::tipoAsipona($db, (int)$r['id_empleado'], $r['fecha'], $r['hora']);
+                if ($tA === null) {
+                    $db->query("INSERT IGNORE INTO checadas_gss_cola (origen,id_origen,id_empleado,id_ubicacion,fecha,hora,tipo,estado,ultimo_error,late_min)
+                                VALUES ('bio',?,?,?,?,?,'ENTRADA','omitida',?,0)",
+                               [(int)$r['id'], (int)$r['id_empleado'], $r['ubic'] ?: null, $r['fecha'], $r['hora'], $motivoA]);
+                    continue;
+                }
+                $db->query("INSERT IGNORE INTO checadas_gss_cola
+                    (origen,id_origen,id_empleado,id_ubicacion,fecha,hora,tipo,late_min)
+                    VALUES ('bio',?,?,?,?,?,?,?)",
+                    [(int)$r['id'], (int)$r['id_empleado'], $r['ubic'] ?: null, $r['fecha'], $r['hora'], $tA, $lateA]);
+                $n += $db->affectedRows() > 0 ? 1 : 0;
+                continue;
+            }
             $tipo = self::tipoBio($db, (int)$r['id_empleado'], $r['fecha'], $r['hora'], (int)($r['id_turno'] ?? 0));
             $db->query("INSERT IGNORE INTO checadas_gss_cola
                 (origen,id_origen,id_empleado,id_ubicacion,fecha,hora,tipo,late_min)
@@ -100,6 +117,90 @@ class ChecadasGssLibrary
             $n += $db->affectedRows() > 0 ? 1 : 0;
         }
         return $n;
+    }
+
+    /* ─────────────── ASIPONA: entrada/salida por turno ─────────────── */
+
+    /** Inicio de cada turno en minutos del día: Mañana 06:00, Tarde 14:00, Noche 22:00 (8 h cada uno). */
+    private const ASIPONA_INICIOS = [360, 840, 1320];
+    private const ASIPONA_DURACION_MIN = 480;
+    private static array $cacheAsipona = [];
+
+    /** ¿El empleado es de una zona ASIPONA? (por la zona de su servicio principal). */
+    private static function esAsipona($db, int $idEmp): bool
+    {
+        if (!isset(self::$cacheAsipona[$idEmp])) {
+            try {
+                $r = $db->query("SELECT 1 FROM empleados e
+                                 JOIN servicios s ON s.id = e.id_ubicacion_principal
+                                 JOIN zonas z ON z.id = s.id_zona
+                                 WHERE e.id = ? AND z.zona LIKE '%ASIPONA%' LIMIT 1", [$idEmp])->getRowArray();
+                self::$cacheAsipona[$idEmp] = (bool)$r;
+            } catch (\Throwable $e) { self::$cacheAsipona[$idEmp] = false; }
+        }
+        return self::$cacheAsipona[$idEmp];
+    }
+
+    /** Inicio de turno (DateTime) más cercano a la hora de una entrada. */
+    private static function inicioTurnoCercano(\DateTime $t): \DateTime
+    {
+        $tz = new \DateTimeZone(self::TZ);
+        $mejor = null; $dif = PHP_INT_MAX;
+        foreach ([-1, 0, 1] as $d) {
+            foreach (self::ASIPONA_INICIOS as $s) {
+                $c = new \DateTime($t->format('Y-m-d') . ' 00:00:00', $tz);
+                $c->modify(sprintf('%+d day', $d))->modify("+{$s} minutes");
+                $x = abs($c->getTimestamp() - $t->getTimestamp());
+                if ($x < $dif) { $dif = $x; $mejor = $c; }
+            }
+        }
+        return $mejor;
+    }
+
+    /**
+     * Clasifica una marcación del biométrico de un empleado de ASIPONA.
+     *  - Con entrada abierta: la marcación en la ventana de salida (1 h antes a 3 h después del fin del turno) es la SALIDA
+     *    (la primera); las anteriores son marcaciones intermedias y se omiten.
+     *  - Sin entrada abierta: la marcación en la ventana de entrada (1 h 30 antes a 2 h después del inicio) es la ENTRADA,
+     *    con los minutos de retardo respecto al inicio del turno.
+     *  - Cualquier otra se omite. Tras una SALIDA se omiten las marcaciones de las 2 h siguientes.
+     * @return array{0:?string,1:int,2:?string} [tipo|null, retardo_min, motivo si se omite]
+     */
+    private static function tipoAsipona($db, int $idEmp, string $fecha, string $hora): array
+    {
+        $tz = new \DateTimeZone(self::TZ);
+        $m  = new \DateTime("$fecha $hora", $tz);
+
+        $u = $db->query("SELECT tipo, fecha, hora FROM checadas_gss_cola
+                         WHERE id_empleado = ? AND estado <> 'omitida' AND CONCAT(fecha,' ',hora) < ?
+                         ORDER BY fecha DESC, hora DESC, id DESC LIMIT 1", [$idEmp, "$fecha $hora"])->getRowArray();
+        if ($u) {
+            $ult   = new \DateTime($u['fecha'] . ' ' . $u['hora'], $tz);
+            $horas = ($m->getTimestamp() - $ult->getTimestamp()) / 3600;
+            if ($u['tipo'] === 'ENTRADA' && $horas <= 14) {
+                $fin = self::inicioTurnoCercano($ult)->modify('+' . self::ASIPONA_DURACION_MIN . ' minutes');
+                $a = (clone $fin)->modify('-60 minutes');
+                $b = (clone $fin)->modify('+180 minutes');
+                if ($m >= $a && $m <= $b) return ['SALIDA', 0, null];
+                if ($m < $a) return [null, 0, 'Marcación intermedia del turno (aún no es hora de salida)'];
+                // pasó la ventana de salida sin checar: esa entrada quedó vencida y esta marcación se evalúa como entrada nueva
+            } elseif ($u['tipo'] === 'SALIDA' && $horas < 2) {
+                return [null, 0, 'Ya registró su salida hace menos de 2 h'];
+            }
+        }
+
+        foreach ([-1, 0, 1] as $d) {
+            foreach (self::ASIPONA_INICIOS as $s) {
+                $ini = new \DateTime($fecha . ' 00:00:00', $tz);
+                $ini->modify(sprintf('%+d day', $d))->modify("+{$s} minutes");
+                $a = (clone $ini)->modify('-90 minutes');
+                $b = (clone $ini)->modify('+120 minutes');
+                if ($m >= $a && $m <= $b) {
+                    return ['ENTRADA', max(0, (int)floor(($m->getTimestamp() - $ini->getTimestamp()) / 60)), null];
+                }
+            }
+        }
+        return [null, 0, 'Marcación fuera de las ventanas de entrada/salida del turno'];
     }
 
     /** ENTRADA si no hay una entrada abierta (la última checada fue SALIDA, o ya pasó la duración del turno + 4 h). */

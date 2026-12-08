@@ -233,8 +233,9 @@ class HikGatewayLibrary
                   . $foto . "\r\n--$b--\r\n";
             $f = self::isapi($device, $metodo, $ruta, $body, ['Content-Type: multipart/form-data; boundary=' . $b]);
             if ($f['status'] === 200) return 'ok';
-            $errores[] = $metodo . ' HTTP ' . $f['status'] . ' ' . substr($f['body'], 0, 120);
+            $errores[] = $metodo . ' HTTP ' . $f['status'] . ' ' . substr(preg_replace('/\s+/', ' ', $f['body']), 0, 260);
         }
-        throw new \RuntimeException('rostro: ' . implode(' | ', $errores));
+        $dim = @getimagesizefromstring($foto);
+        throw new \RuntimeException('rostro (foto ' . round(strlen($foto) / 1024) . ' KB' . ($dim ? ', ' . $dim[0] . 'x' . $dim[1] . ' px' : '') . '): ' . implode(' | ', $errores));
     }
 }
