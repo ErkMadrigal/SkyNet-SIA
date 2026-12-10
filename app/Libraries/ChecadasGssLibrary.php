@@ -314,7 +314,7 @@ class ChecadasGssLibrary
     }
 
     /** Corrida del cron diario (23:59): encola lo nuevo, consolida las sesiones cerradas y manda. */
-    public static function correrDiario(?float $cierreH = null, ?string $desde = null, int $maxLotes = 20): array
+    public static function correrDiario(?float $cierreH = null, ?string $desde = null, int $maxLotes = 5, int $tam = 100, int $timeout = 30): array
     {
         @set_time_limit(300);
         @ignore_user_abort(true);   // si el hosting corta la conexión del navegador, la corrida termina igual
@@ -327,7 +327,7 @@ class ChecadasGssLibrary
         $db = \Config\Database::connect();
         $nuevas = self::encolar($db);
         $d      = self::consolidarDiario($db, null, 8, $cierreH, $desde);
-        $env    = self::enviar($db, max(1, min(20, $maxLotes)));
+        $env    = self::enviar($db, max(1, min(20, $maxLotes)), max(5, min(60, $timeout)), null, 'bio', $tam);   // solo biométrico: no recorre el rezago de la app
         return ['ok' => $env['ok'], 'encoladas' => $nuevas, 'diario' => $d] + $env;
     }
 
@@ -366,7 +366,7 @@ class ChecadasGssLibrary
         }
     }
 
-    public static function enviar($db, int $maxLotes = 20, int $timeout = 10, ?array $soloIds = null): array
+    public static function enviar($db, int $maxLotes = 20, int $timeout = 10, ?array $soloIds = null, ?string $origen = null, int $tam = 500): array
     {
         $c = self::cfg();
         $mx = new \DateTimeZone(self::TZ);
@@ -375,7 +375,9 @@ class ChecadasGssLibrary
         // Lo que ya no se puede mandar (más de 45 días)
         $db->query("UPDATE checadas_gss_cola SET estado='vencida', ultimo_error='Más de 45 días' WHERE estado IN ('pendiente','reintento','sin_sede') AND fecha < ?", [$lim45]);
 
-        $enviadas = $rechazadas = $sinSede = 0; $error = null; $lotes = 0;
+        $enviadas = $rechazadas = $sinSede = 0; $error = null; $lotes = 0; $vacios = 0;
+        $tam = max(1, min(500, $tam));
+        $filtroOrigen = in_array($origen, ['bio', 'app'], true) ? "AND q.origen = '{$origen}'" : '';
         while ($lotes < $maxLotes) {
             $rows = $db->query("
                 SELECT q.*, e.curp, CONCAT_WS(' ', e.nombre, e.paterno, e.materno) AS nombre_completo,
@@ -386,8 +388,9 @@ class ChecadasGssLibrary
                 WHERE q.estado IN ('pendiente','reintento','sin_sede')
                   AND (q.proximo_intento IS NULL OR q.proximo_intento <= NOW())
                   AND CONCAT(q.fecha, ' ', q.hora) <= ?
+                  {$filtroOrigen}
                   " . ($soloIds !== null ? 'AND q.id IN (' . implode(',', array_map('intval', $soloIds ?: [0])) . ')' : '') . "
-                ORDER BY q.fecha, q.hora, q.id LIMIT 500", [(new \DateTime('now', $mx))->modify('+2 minutes')->format('Y-m-d H:i:s')])->getResultArray();
+                ORDER BY q.fecha, q.hora, q.id LIMIT {$tam}", [(new \DateTime('now', $mx))->modify('+2 minutes')->format('Y-m-d H:i:s')])->getResultArray();
             if (!$rows) break;
 
             $lote = []; $items = [];
@@ -434,9 +437,9 @@ class ChecadasGssLibrary
                 if ($r['tipo'] === 'ENTRADA') $it['lateMinutes'] = max(0, (int)$r['late_min']);
                 $lote[] = $it; $items[] = $r;
             }
-            if (!$lote) continue;   // todo el bloque quedó sin sede/ubicación (ya salió de la cola de este ciclo): siguiente bloque
+            if (!$lote) { if (++$vacios >= 5) break; continue; }   // todo el bloque quedó sin sede/ubicación (ya salió de la cola de este ciclo): siguiente bloque (máx. 5 para no recorrer miles de filas)
 
-            [$code, $body, $retryAfter] = self::post($c['url'] . '/api/external/v1/webhooks/check-ins', $c['key'], ['checkIns' => $lote], $timeout);
+            [$code, $body, $retryAfter, $curlErr] = self::post($c['url'] . '/api/external/v1/webhooks/check-ins', $c['key'], ['checkIns' => $lote], $timeout);
             $lotes++;
             $ids = array_column($items, 'id');
 
@@ -462,7 +465,7 @@ class ChecadasGssLibrary
                                 proximo_intento = DATE_ADD(NOW(), INTERVAL ? MINUTE), ultimo_error=? WHERE id=?",
                                [$min, 'HTTP ' . $code, $r['id']]);
                 }
-                $error = "HTTP {$code}: se reintenta más tarde";
+                $error = "HTTP {$code}: se reintenta más tarde" . ($curlErr !== '' ? " (curl: {$curlErr})" : '');
                 break;
             }
 
@@ -479,7 +482,7 @@ class ChecadasGssLibrary
         ];
     }
 
-    /** @return array{0:int,1:?array,2:?int} [http, json, retry-after segundos] */
+    /** @return array{0:int,1:?array,2:?int,3:string} [http, json, retry-after segundos, error de curl] */
     private static function post(string $url, string $key, array $payload, int $timeout = 10): array
     {
         $ra = null;
@@ -496,9 +499,10 @@ class ChecadasGssLibrary
         ]);
         $resp = curl_exec($ch);
         $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        $cerr = $resp === false ? curl_error($ch) : '';
         curl_close($ch);
         $j = is_string($resp) ? json_decode($resp, true) : null;
-        return [$code, is_array($j) ? $j : null, $ra];
+        return [$code, is_array($j) ? $j : null, $ra, $cerr];
     }
 
     /* ───────────────────────── Sedes ───────────────────────── */
