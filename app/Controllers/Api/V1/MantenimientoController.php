@@ -112,7 +112,13 @@ class MantenimientoController extends ResourceController
     {
         if ($this->sinCronKey()) return $this->respond(['status' => 'error', 'message' => 'No autorizado'], 403);
         try {
-            $r = \App\Libraries\ChecadasGssLibrary::correrDiario();
+            // ?cierre_h=2 -> considera cerrada una sesión 2 h después de su última marcación (0 = mandar todo ya); ?desde=AAAA-MM-DD
+            $ch = $this->request->getGet('cierre_h');
+            $ds = (string)($this->request->getGet('desde') ?? '');
+            $r = \App\Libraries\ChecadasGssLibrary::correrDiario(
+                ($ch !== null && $ch !== '' && is_numeric($ch)) ? max(0, (float)$ch) : null,
+                preg_match('/^\d{4}-\d{2}-\d{2}$/', $ds) ? $ds : null
+            );
         } catch (\Throwable $e) {
             log_message('error', 'Cron enviar-checadas-diario: ' . $e->getMessage());
             \App\Libraries\CronEstadoLibrary::registrar('enviar_checadas_diario', false, $e->getMessage());

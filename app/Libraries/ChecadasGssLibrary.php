@@ -268,14 +268,14 @@ class ChecadasGssLibrary
      * Las sesiones que ya tienen algo enviado en ese rango se omiten (no se duplica). Desde GSS_BIO_DIARIO_DESDE (AAAA-MM-DD) o 2 días atrás.
      * @return array{sesiones:int,abiertas:int,ya_enviadas:int,entradas:int,salidas:int}
      */
-    public static function consolidarDiario($db, ?\DateTime $ahora = null, int $gapH = 8): array
+    public static function consolidarDiario($db, ?\DateTime $ahora = null, int $gapH = 8, ?float $cierreH = null, ?string $desdeParam = null): array
     {
         $tz  = new \DateTimeZone(self::TZ);
         $now = $ahora ?: new \DateTime('now', $tz);
         $F   = 'Y-m-d H:i:s';
         $out = ['sesiones' => 0, 'abiertas' => 0, 'ya_enviadas' => 0, 'entradas' => 0, 'salidas' => 0];
 
-        $desdeEnv = trim((string)env('GSS_BIO_DIARIO_DESDE', ''));
+        $desdeEnv = ($desdeParam !== null && $desdeParam !== '') ? $desdeParam : trim((string)env('GSS_BIO_DIARIO_DESDE', ''));
         $desde = preg_match('/^\d{4}-\d{2}-\d{2}$/', $desdeEnv) ? $desdeEnv : (clone $now)->modify('-2 days')->format('Y-m-d');
         $rows = $db->query("SELECT id, id_empleado, fecha, hora FROM biometrico_logs
                             WHERE id_empleado IS NOT NULL AND fecha >= ? AND CONCAT(fecha,' ',hora) <= ?
@@ -295,7 +295,8 @@ class ChecadasGssLibrary
 
         foreach ($sesiones as $s) {
             $out['sesiones']++;
-            if ($now->getTimestamp() - $s['last_ts'] < $gap) { $out['abiertas']++; continue; }   // sigue abierta: se manda otro día
+            // Sesión cerrada = ya pasaron $cierreH horas desde su última marcación (por defecto, las mismas del hueco)
+            if ($now->getTimestamp() - $s['last_ts'] < ($cierreH ?? $gapH) * 3600) { $out['abiertas']++; continue; }   // sigue abierta: se manda otro día
             $f = $s['first']; $l = $s['last'];
             $ya = $db->query("SELECT 1 FROM checadas_gss_cola WHERE id_empleado = ? AND estado <> 'omitida'
                               AND CONCAT(fecha,' ',hora) BETWEEN ? AND ? LIMIT 1",
@@ -313,7 +314,7 @@ class ChecadasGssLibrary
     }
 
     /** Corrida del cron diario (23:59): encola lo nuevo, consolida las sesiones cerradas y manda. */
-    public static function correrDiario(): array
+    public static function correrDiario(?float $cierreH = null, ?string $desde = null): array
     {
         if (!self::configurado()) {
             return ['ok' => false, 'mensaje' => 'Falta GSS_API_URL, GSS_CHECADAS_KEY o GSS_CHECADAS_DESDE en el .env: envío apagado'];
@@ -323,7 +324,7 @@ class ChecadasGssLibrary
         }
         $db = \Config\Database::connect();
         $nuevas = self::encolar($db);
-        $d      = self::consolidarDiario($db);
+        $d      = self::consolidarDiario($db, null, 8, $cierreH, $desde);
         $env    = self::enviar($db);
         return ['ok' => $env['ok'], 'encoladas' => $nuevas, 'diario' => $d] + $env;
     }
