@@ -56,6 +56,9 @@ class BiometricosGatewayController extends ResourceController
         foreach (GW::equipos() as $eq) {
             try {
                 $evs = GW::eventos($eq['id'], $desde->format('Y-m-d\TH:i:sP'), $hasta->format('Y-m-d\TH:i:sP'));
+                // Leer los eventos del gateway tarda (cientos de páginas): MySQL cierra la conexión por inactividad
+                // ("MySQL server has gone away"). Se reconecta antes de escribir.
+                $this->reconectar($db);
                 $detalle[$eq['nombre']] = count($evs);
                 // Equipo en biometricos_equipos (se crea/actualiza con el nombre que tiene en el gateway)
                 $serieDev = $evs ? (string)($evs[0]['_serie'] ?? '') : '';
@@ -96,6 +99,7 @@ class BiometricosGatewayController extends ResourceController
                     if ($ins) $nuevas++;
                 }
             } catch (\Throwable $x) {
+                $this->reconectar($db);
                 $this->asegurarEquipo($db, $eq, null);   // aunque esté sin conexión, el equipo queda dado de alta/actualizado
                 $errores[] = $eq['nombre'] . ': ' . $x->getMessage(); $detalle[$eq['nombre']] = 'error';
                 // Credenciales rechazadas: se corta aquí para no bloquear la cuenta del gateway con más intentos
@@ -123,6 +127,14 @@ class BiometricosGatewayController extends ResourceController
      * Crea o actualiza en biometricos_equipos cada equipo del gateway (nombre, modelo, enlace por devIndex).
      * El nombre del equipo se maneja en el gateway: aquí se copia cada vez.
      */
+    /** Reabre la conexión a MySQL si el servidor la cerró mientras se esperaba al gateway. */
+    private function reconectar($db): void
+    {
+        try { $db->reconnect(); } catch (\Throwable $e) { /* si no se puede, el siguiente query dará el error real */ }
+        try { $db->query('SELECT 1'); }
+        catch (\Throwable $e) { try { $db->close(); $db->initialize(); } catch (\Throwable $e2) { /* sin remedio */ } }
+    }
+
     private function asegurarEquipo($db, array $eq, ?string $serie): ?int
     {
         try {

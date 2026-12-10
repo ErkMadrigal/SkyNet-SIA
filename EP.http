@@ -221,7 +221,7 @@ X-API-KEY: {{webhook_key}}
 # ════════════════════════════════════════════════════════════
 #  CHECADAS → GRUPO SS (cron enviar-checadas; llave CRON_KEY, la misma de los demás mantenimientos)
 # ════════════════════════════════════════════════════════════
-@cron_key = PON_AQUI_TU_CRON_KEY
+@cron_key = 5db16a3e7ffa4ff401cf897c9f91b82fa1b935aa
 
 ### ¿Está configurado y cómo va la cola? (por_estado: pendiente, enviada, rechazada, omitida, sin_sede, reintento… + motivos)
 GET {{base}}/mantenimiento/gss-resumen?key={{cron_key}}
