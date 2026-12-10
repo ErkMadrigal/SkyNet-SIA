@@ -314,8 +314,10 @@ class ChecadasGssLibrary
     }
 
     /** Corrida del cron diario (23:59): encola lo nuevo, consolida las sesiones cerradas y manda. */
-    public static function correrDiario(?float $cierreH = null, ?string $desde = null): array
+    public static function correrDiario(?float $cierreH = null, ?string $desde = null, int $maxLotes = 20): array
     {
+        @set_time_limit(300);
+        @ignore_user_abort(true);   // si el hosting corta la conexión del navegador, la corrida termina igual
         if (!self::configurado()) {
             return ['ok' => false, 'mensaje' => 'Falta GSS_API_URL, GSS_CHECADAS_KEY o GSS_CHECADAS_DESDE en el .env: envío apagado'];
         }
@@ -325,7 +327,7 @@ class ChecadasGssLibrary
         $db = \Config\Database::connect();
         $nuevas = self::encolar($db);
         $d      = self::consolidarDiario($db, null, 8, $cierreH, $desde);
-        $env    = self::enviar($db);
+        $env    = self::enviar($db, max(1, min(20, $maxLotes)));
         return ['ok' => $env['ok'], 'encoladas' => $nuevas, 'diario' => $d] + $env;
     }
 

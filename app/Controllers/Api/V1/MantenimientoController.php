@@ -117,7 +117,8 @@ class MantenimientoController extends ResourceController
             $ds = (string)($this->request->getGet('desde') ?? '');
             $r = \App\Libraries\ChecadasGssLibrary::correrDiario(
                 ($ch !== null && $ch !== '' && is_numeric($ch)) ? max(0, (float)$ch) : null,
-                preg_match('/^\d{4}-\d{2}-\d{2}$/', $ds) ? $ds : null
+                preg_match('/^\d{4}-\d{2}-\d{2}$/', $ds) ? $ds : null,
+                (int)($this->request->getGet('lotes') ?: 20)   // ?lotes=1 -> manda máximo 500 checadas por llamada (si el hosting corta por tiempo)
             );
         } catch (\Throwable $e) {
             log_message('error', 'Cron enviar-checadas-diario: ' . $e->getMessage());
