@@ -45,7 +45,7 @@ Content-Type: application/json
 
 ### 1. Buscar sede (por nombre, código o id; mínimo 3 caracteres)
 # @name buscar
-GET {{base}}/api/external/v1/sites?q=ADOLFO%20LOPEZ%20MATEOS&limit=10
+GET {{base}}/api/external/v1/sites?q=Mex&limit=10
 X-Api-Key: {{key}}
 
 

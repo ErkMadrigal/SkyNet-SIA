@@ -21,6 +21,8 @@ class SistemaController extends ResourceController
          'minutos' => '15', 'horas' => '3', 'texto' => 'Todos los días a las 3:15', 'cada_seg' => 86400],
         ['clave' => 'enviar_checadas',   'nombre' => 'Envío de checadas a Grupo SS',  'detalle' => 'Manda las entradas y salidas (app y biométrico) al webhook de checadas; reintenta ante 429/503',
          'minutos' => '0,5,10,15,20,25,30,35,40,45,50,55', 'horas' => '*', 'texto' => 'Cada 5 minutos', 'cada_seg' => 300],
+        ['clave' => 'enviar_checadas_diario', 'nombre' => 'Envío diario de checadas del biométrico', 'detalle' => 'Manda a Grupo SS la entrada (primera marcación) y la salida (última) de cada sesión de trabajo cerrada. Solo con GSS_BIO_MODO=diario',
+         'minutos' => '59', 'horas' => '23', 'texto' => 'Todos los días a las 23:59', 'cada_seg' => 86400],
     ];
 
     public function estado()

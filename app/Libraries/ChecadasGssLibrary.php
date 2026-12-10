@@ -45,8 +45,11 @@ class ChecadasGssLibrary
         }
         $db = \Config\Database::connect();
         $nuevas = self::encolar($db);
+        $asip   = ['entradas' => 0, 'salidas' => 0];
+        try { if (!self::modoDiario()) $asip = self::consolidarAsipona($db); }
+        catch (\Throwable $e) { log_message('error', 'GSS consolidar ASIPONA: ' . $e->getMessage()); }
         $env    = self::enviar($db);
-        return ['ok' => $env['ok'], 'encoladas' => $nuevas] + $env;
+        return ['ok' => $env['ok'], 'encoladas' => $nuevas, 'asipona_entradas' => $asip['entradas'], 'asipona_salidas' => $asip['salidas']] + $env;
     }
 
     /* ───────────────────────── 1) ENCOLAR ───────────────────────── */
@@ -92,21 +95,20 @@ class ChecadasGssLibrary
                            [(int)$r['id'], $r['fecha'], $r['hora']]);
                 continue;
             }
-            // ASIPONA: solo se manda la ENTRADA y la SALIDA de cada turno (Mañana 6-14, Tarde 14-22, Noche 22-6);
-            // las demás marcaciones (por cada puerta que cruza) quedan 'omitida' y no se envían
+            // Modo diario: ninguna marcación del biométrico se manda al momento; las manda el cron diario por sesiones
+            if (self::modoDiario()) {
+                $db->query("INSERT IGNORE INTO checadas_gss_cola (origen,id_origen,id_empleado,id_ubicacion,fecha,hora,tipo,estado,ultimo_error,late_min)
+                            VALUES ('bio',?,?,?,?,?,'ENTRADA','omitida','Se envía en la consolidación diaria',0)",
+                           [(int)$r['id'], (int)$r['id_empleado'], $r['ubic'] ?: null, $r['fecha'], $r['hora']]);
+                continue;
+            }
+            // ASIPONA: las marcaciones no se mandan una por una. Quedan 'omitida' y la consolidación por turno
+            // (consolidarAsipona) pasa a pendiente solo la PRIMERA del turno (ENTRADA) y la ÚLTIMA (SALIDA).
+            // Se registra siempre la fila para que el cursor de encolado avance igual que con los demás empleados.
             if (self::esAsipona($db, (int)$r['id_empleado'])) {
-                [$tA, $lateA, $motivoA] = self::tipoAsipona($db, (int)$r['id_empleado'], $r['fecha'], $r['hora']);
-                if ($tA === null) {
-                    $db->query("INSERT IGNORE INTO checadas_gss_cola (origen,id_origen,id_empleado,id_ubicacion,fecha,hora,tipo,estado,ultimo_error,late_min)
-                                VALUES ('bio',?,?,?,?,?,'ENTRADA','omitida',?,0)",
-                               [(int)$r['id'], (int)$r['id_empleado'], $r['ubic'] ?: null, $r['fecha'], $r['hora'], $motivoA]);
-                    continue;
-                }
-                $db->query("INSERT IGNORE INTO checadas_gss_cola
-                    (origen,id_origen,id_empleado,id_ubicacion,fecha,hora,tipo,late_min)
-                    VALUES ('bio',?,?,?,?,?,?,?)",
-                    [(int)$r['id'], (int)$r['id_empleado'], $r['ubic'] ?: null, $r['fecha'], $r['hora'], $tA, $lateA]);
-                $n += $db->affectedRows() > 0 ? 1 : 0;
+                $db->query("INSERT IGNORE INTO checadas_gss_cola (origen,id_origen,id_empleado,id_ubicacion,fecha,hora,tipo,estado,ultimo_error,late_min)
+                            VALUES ('bio',?,?,?,?,?,'ENTRADA','omitida','ASIPONA: se envía en la consolidación por turno',0)",
+                           [(int)$r['id'], (int)$r['id_empleado'], $r['ubic'] ?: null, $r['fecha'], $r['hora']]);
                 continue;
             }
             $tipo = self::tipoBio($db, (int)$r['id_empleado'], $r['fecha'], $r['hora'], (int)($r['id_turno'] ?? 0));
@@ -141,66 +143,189 @@ class ChecadasGssLibrary
         return self::$cacheAsipona[$idEmp];
     }
 
-    /** Inicio de turno (DateTime) más cercano a la hora de una entrada. */
-    private static function inicioTurnoCercano(\DateTime $t): \DateTime
+    /** Minutos de espera después del inicio/fin del turno antes de mandar la entrada/salida (el "evento" de las 7:00, 15:00, 23:00). */
+    private const ASIPONA_ESPERA_MIN = 60;
+
+    /** Pasa una marcación 'omitida' de la cola a pendiente con su tipo. Devuelve true si quedó lista para enviarse. */
+    private static function promoverMarca($db, array $m, string $tipo, int $late): bool
     {
-        $tz = new \DateTimeZone(self::TZ);
-        $mejor = null; $dif = PHP_INT_MAX;
-        foreach ([-1, 0, 1] as $d) {
-            foreach (self::ASIPONA_INICIOS as $s) {
-                $c = new \DateTime($t->format('Y-m-d') . ' 00:00:00', $tz);
-                $c->modify(sprintf('%+d day', $d))->modify("+{$s} minutes");
-                $x = abs($c->getTimestamp() - $t->getTimestamp());
-                if ($x < $dif) { $dif = $x; $mejor = $c; }
-            }
-        }
-        return $mejor;
+        $db->query("UPDATE checadas_gss_cola SET estado='pendiente', tipo=?, late_min=?, ultimo_error=NULL, proximo_intento=NULL
+                    WHERE origen='bio' AND id_origen=? AND estado='omitida'", [$tipo, $late, (int)$m['id']]);
+        if ($db->affectedRows() > 0) return true;
+        $ya = $db->query("SELECT 1 FROM checadas_gss_cola WHERE origen='bio' AND id_origen=? LIMIT 1", [(int)$m['id']])->getRowArray();
+        if ($ya) return false;   // ya estaba como pendiente/enviada: no se repite
+        $ub = $db->query('SELECT id_ubicacion_principal u FROM empleados WHERE id = ?', [(int)$m['id_empleado']])->getRowArray();
+        $db->query("INSERT IGNORE INTO checadas_gss_cola (origen,id_origen,id_empleado,id_ubicacion,fecha,hora,tipo,late_min)
+                    VALUES ('bio',?,?,?,?,?,?,?)",
+                   [(int)$m['id'], (int)$m['id_empleado'], ($ub['u'] ?? null) ?: null, $m['fecha'], $m['hora'], $tipo, $late]);
+        return $db->affectedRows() > 0;
     }
 
     /**
-     * Clasifica una marcación del biométrico de un empleado de ASIPONA.
-     *  - Con entrada abierta: la marcación en la ventana de salida (1 h antes a 3 h después del fin del turno) es la SALIDA
-     *    (la primera); las anteriores son marcaciones intermedias y se omiten.
-     *  - Sin entrada abierta: la marcación en la ventana de entrada (1 h 30 antes a 2 h después del inicio) es la ENTRADA,
-     *    con los minutos de retardo respecto al inicio del turno.
-     *  - Cualquier otra se omite. Tras una SALIDA se omiten las marcaciones de las 2 h siguientes.
-     * @return array{0:?string,1:int,2:?string} [tipo|null, retardo_min, motivo si se omite]
+     * ASIPONA: consolidación por turno (Mañana 6-14, Tarde 14-22, Noche 22-6). La corre el cron cada 5 min y es idempotente.
+     *  - ENTRADA: pasadas ASIPONA_ESPERA_MIN (1 h) del inicio del turno, la PRIMERA marcación de cada empleado en la ventana de
+     *    entrada (1 h 30 antes a 2 h después del inicio), con los minutos de retardo. Quien llega después se manda en el siguiente ciclo.
+     *  - SALIDA: pasada 1 h del fin del turno, la ÚLTIMA marcación en la ventana de salida (1 h antes a 3 h después del fin) de
+     *    cada empleado que tiene entrada abierta en ese turno.
+     *  - Las demás marcaciones (cada puerta que cruza) no se mandan. Las salidas se procesan antes que las entradas del turno siguiente,
+     *    y quien acaba de salir no cuenta como entrada del turno que empieza.
+     * @return array{entradas:int,salidas:int}
      */
-    private static function tipoAsipona($db, int $idEmp, string $fecha, string $hora): array
+    public static function consolidarAsipona($db, ?\DateTime $ahora = null): array
     {
-        $tz = new \DateTimeZone(self::TZ);
-        $m  = new \DateTime("$fecha $hora", $tz);
+        $tz  = new \DateTimeZone(self::TZ);
+        $now = $ahora ?: new \DateTime('now', $tz);
+        $F   = 'Y-m-d H:i:s';
+        $out = ['entradas' => 0, 'salidas' => 0];
 
-        $u = $db->query("SELECT tipo, fecha, hora FROM checadas_gss_cola
-                         WHERE id_empleado = ? AND estado <> 'omitida' AND CONCAT(fecha,' ',hora) < ?
-                         ORDER BY fecha DESC, hora DESC, id DESC LIMIT 1", [$idEmp, "$fecha $hora"])->getRowArray();
-        if ($u) {
-            $ult   = new \DateTime($u['fecha'] . ' ' . $u['hora'], $tz);
-            $horas = ($m->getTimestamp() - $ult->getTimestamp()) / 3600;
-            if ($u['tipo'] === 'ENTRADA' && $horas <= 14) {
-                $fin = self::inicioTurnoCercano($ult)->modify('+' . self::ASIPONA_DURACION_MIN . ' minutes');
-                $a = (clone $fin)->modify('-60 minutes');
-                $b = (clone $fin)->modify('+180 minutes');
-                if ($m >= $a && $m <= $b) return ['SALIDA', 0, null];
-                if ($m < $a) return [null, 0, 'Marcación intermedia del turno (aún no es hora de salida)'];
-                // pasó la ventana de salida sin checar: esa entrada quedó vencida y esta marcación se evalúa como entrada nueva
-            } elseif ($u['tipo'] === 'SALIDA' && $horas < 2) {
-                return [null, 0, 'Ya registró su salida hace menos de 2 h'];
+        $turnos = [];
+        foreach ([-1, 0] as $d) {
+            foreach (self::ASIPONA_INICIOS as $s) {
+                $t = new \DateTime($now->format('Y-m-d') . ' 00:00:00', $tz);
+                $turnos[] = $t->modify(sprintf('%+d day', $d))->modify("+{$s} minutes");
             }
         }
+        usort($turnos, fn($a, $b) => $a <=> $b);
 
-        foreach ([-1, 0, 1] as $d) {
-            foreach (self::ASIPONA_INICIOS as $s) {
-                $ini = new \DateTime($fecha . ' 00:00:00', $tz);
-                $ini->modify(sprintf('%+d day', $d))->modify("+{$s} minutes");
-                $a = (clone $ini)->modify('-90 minutes');
-                $b = (clone $ini)->modify('+120 minutes');
-                if ($m >= $a && $m <= $b) {
-                    return ['ENTRADA', max(0, (int)floor(($m->getTimestamp() - $ini->getTimestamp()) / 60)), null];
+        foreach ($turnos as $ini) {
+            $fin = (clone $ini)->modify('+' . self::ASIPONA_DURACION_MIN . ' minutes');
+            $eA  = (clone $ini)->modify('-90 minutes')->format($F);
+            $eB  = (clone $ini)->modify('+120 minutes')->format($F);
+
+            // ── SALIDAS ──
+            if ($now >= (clone $fin)->modify('+' . self::ASIPONA_ESPERA_MIN . ' minutes')) {
+                $xA = (clone $fin)->modify('-60 minutes')->format($F);
+                $xB = min((clone $fin)->modify('+180 minutes'), $now)->format($F);
+                $abiertas = $db->query("SELECT DISTINCT q.id_empleado FROM checadas_gss_cola q
+                    WHERE q.tipo = 'ENTRADA' AND q.estado <> 'omitida' AND q.id_empleado IS NOT NULL
+                      AND CONCAT(q.fecha,' ',q.hora) BETWEEN ? AND ?
+                      AND NOT EXISTS (SELECT 1 FROM checadas_gss_cola n WHERE n.id_empleado = q.id_empleado AND n.estado <> 'omitida'
+                                      AND CONCAT(n.fecha,' ',n.hora) > CONCAT(q.fecha,' ',q.hora))", [$eA, $eB])->getResultArray();
+                foreach ($abiertas as $a) {
+                    $idEmp = (int)$a['id_empleado'];
+                    if (!self::esAsipona($db, $idEmp)) continue;
+                    $m = $db->query("SELECT id, id_empleado, fecha, hora FROM biometrico_logs
+                                     WHERE id_empleado = ? AND CONCAT(fecha,' ',hora) BETWEEN ? AND ?
+                                     ORDER BY fecha DESC, hora DESC, id DESC LIMIT 1", [$idEmp, $xA, $xB])->getRowArray();
+                    if ($m && self::promoverMarca($db, $m, 'SALIDA', 0)) $out['salidas']++;
+                }
+            }
+
+            // ── ENTRADAS ──
+            if ($now >= (clone $ini)->modify('+' . self::ASIPONA_ESPERA_MIN . ' minutes')) {
+                $eBx = min(new \DateTime($eB, $tz), $now)->format($F);
+                $marcas = $db->query("SELECT b.id, b.id_empleado, b.fecha, b.hora FROM biometrico_logs b
+                    JOIN empleados e ON e.id = b.id_empleado
+                    JOIN servicios s ON s.id = e.id_ubicacion_principal
+                    JOIN zonas z ON z.id = s.id_zona
+                    WHERE z.zona LIKE '%ASIPONA%' AND CONCAT(b.fecha,' ',b.hora) BETWEEN ? AND ?
+                    ORDER BY b.id_empleado, b.fecha, b.hora, b.id", [$eA, $eBx])->getResultArray();
+                $vistos = [];
+                foreach ($marcas as $m) {
+                    $idEmp = (int)$m['id_empleado'];
+                    if (isset($vistos[$idEmp])) continue;   // solo la primera de cada empleado
+                    $vistos[$idEmp] = true;
+                    // Ya tiene entrada/salida desde el inicio de esta ventana (ya se mandó, o acaba de salir del turno anterior)
+                    $ya = $db->query("SELECT 1 FROM checadas_gss_cola WHERE id_empleado = ? AND estado <> 'omitida'
+                                      AND CONCAT(fecha,' ',hora) >= ? LIMIT 1", [$idEmp, $eA])->getRowArray();
+                    if ($ya) continue;
+                    $t0   = new \DateTime($m['fecha'] . ' ' . $m['hora'], $tz);
+                    $late = max(0, (int)floor(($t0->getTimestamp() - $ini->getTimestamp()) / 60));
+                    if (self::promoverMarca($db, $m, 'ENTRADA', $late)) $out['entradas']++;
                 }
             }
         }
-        return [null, 0, 'Marcación fuera de las ventanas de entrada/salida del turno'];
+        return $out;
+    }
+
+    /* ─────────────── Modo DIARIO: sesiones de trabajo del biométrico ─────────────── */
+
+    /** GSS_BIO_MODO=diario: las marcaciones del biométrico no se mandan al momento; las manda el cron diario por sesiones. */
+    public static function modoDiario(): bool
+    {
+        return strtolower(trim((string)env('GSS_BIO_MODO', 'turnos'))) === 'diario';
+    }
+
+    /** Retardo en minutos si la marcación cae en la ventana de entrada de un turno ASIPONA (6, 14 o 22 h); si no, 0. */
+    private static function retardoAsipona(\DateTime $t): int
+    {
+        $tz = new \DateTimeZone(self::TZ);
+        foreach ([-1, 0, 1] as $d) {
+            foreach (self::ASIPONA_INICIOS as $s) {
+                $ini = new \DateTime($t->format('Y-m-d') . ' 00:00:00', $tz);
+                $ini->modify(sprintf('%+d day', $d))->modify("+{$s} minutes");
+                $a = (clone $ini)->modify('-90 minutes'); $b = (clone $ini)->modify('+120 minutes');
+                if ($t >= $a && $t <= $b) return max(0, (int)floor(($t->getTimestamp() - $ini->getTimestamp()) / 60));
+            }
+        }
+        return 0;
+    }
+
+    /**
+     * Consolidación diaria: agrupa las marcaciones de cada empleado en SESIONES (una sesión nueva empieza cuando pasan más de
+     * $gapH horas sin checar). En cada sesión CERRADA (ya pasaron $gapH h desde su última marcación) la primera es la ENTRADA y la
+     * última la SALIDA (solo si hay al menos 30 min entre las dos; con una sola marcación va solo la ENTRADA).
+     * Las sesiones que ya tienen algo enviado en ese rango se omiten (no se duplica). Desde GSS_BIO_DIARIO_DESDE (AAAA-MM-DD) o 2 días atrás.
+     * @return array{sesiones:int,abiertas:int,ya_enviadas:int,entradas:int,salidas:int}
+     */
+    public static function consolidarDiario($db, ?\DateTime $ahora = null, int $gapH = 8): array
+    {
+        $tz  = new \DateTimeZone(self::TZ);
+        $now = $ahora ?: new \DateTime('now', $tz);
+        $F   = 'Y-m-d H:i:s';
+        $out = ['sesiones' => 0, 'abiertas' => 0, 'ya_enviadas' => 0, 'entradas' => 0, 'salidas' => 0];
+
+        $desdeEnv = trim((string)env('GSS_BIO_DIARIO_DESDE', ''));
+        $desde = preg_match('/^\d{4}-\d{2}-\d{2}$/', $desdeEnv) ? $desdeEnv : (clone $now)->modify('-2 days')->format('Y-m-d');
+        $rows = $db->query("SELECT id, id_empleado, fecha, hora FROM biometrico_logs
+                            WHERE id_empleado IS NOT NULL AND fecha >= ? AND CONCAT(fecha,' ',hora) <= ?
+                            ORDER BY id_empleado, fecha, hora, id", [$desde, $now->format($F)])->getResultArray();
+
+        $sesiones = []; $ses = null; $gap = $gapH * 3600;
+        foreach ($rows as $r) {
+            $ts = (new \DateTime($r['fecha'] . ' ' . $r['hora'], $tz))->getTimestamp();
+            if ($ses && (int)$ses['last']['id_empleado'] === (int)$r['id_empleado'] && ($ts - $ses['last_ts']) <= $gap) {
+                $ses['last'] = $r; $ses['last_ts'] = $ts;
+            } else {
+                if ($ses) $sesiones[] = $ses;
+                $ses = ['first' => $r, 'first_ts' => $ts, 'last' => $r, 'last_ts' => $ts];
+            }
+        }
+        if ($ses) $sesiones[] = $ses;
+
+        foreach ($sesiones as $s) {
+            $out['sesiones']++;
+            if ($now->getTimestamp() - $s['last_ts'] < $gap) { $out['abiertas']++; continue; }   // sigue abierta: se manda otro día
+            $f = $s['first']; $l = $s['last'];
+            $ya = $db->query("SELECT 1 FROM checadas_gss_cola WHERE id_empleado = ? AND estado <> 'omitida'
+                              AND CONCAT(fecha,' ',hora) BETWEEN ? AND ? LIMIT 1",
+                             [(int)$f['id_empleado'], $f['fecha'] . ' ' . $f['hora'], $l['fecha'] . ' ' . $l['hora']])->getRowArray();
+            if ($ya) { $out['ya_enviadas']++; continue; }
+
+            $late = self::esAsipona($db, (int)$f['id_empleado'])
+                ? self::retardoAsipona(new \DateTime($f['fecha'] . ' ' . $f['hora'], $tz)) : 0;
+            if (self::promoverMarca($db, $f, 'ENTRADA', $late)) $out['entradas']++;
+            if ((int)$l['id'] !== (int)$f['id'] && ($s['last_ts'] - $s['first_ts']) >= 1800) {
+                if (self::promoverMarca($db, $l, 'SALIDA', 0)) $out['salidas']++;
+            }
+        }
+        return $out;
+    }
+
+    /** Corrida del cron diario (23:59): encola lo nuevo, consolida las sesiones cerradas y manda. */
+    public static function correrDiario(): array
+    {
+        if (!self::configurado()) {
+            return ['ok' => false, 'mensaje' => 'Falta GSS_API_URL, GSS_CHECADAS_KEY o GSS_CHECADAS_DESDE en el .env: envío apagado'];
+        }
+        if (!self::modoDiario()) {
+            return ['ok' => false, 'mensaje' => 'GSS_BIO_MODO no es "diario" en el .env: el cron diario no hace nada (se evitan envíos duplicados)'];
+        }
+        $db = \Config\Database::connect();
+        $nuevas = self::encolar($db);
+        $d      = self::consolidarDiario($db);
+        $env    = self::enviar($db);
+        return ['ok' => $env['ok'], 'encoladas' => $nuevas, 'diario' => $d] + $env;
     }
 
     /** ENTRADA si no hay una entrada abierta (la última checada fue SALIDA, o ya pasó la duración del turno + 4 h). */

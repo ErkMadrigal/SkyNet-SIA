@@ -104,6 +104,29 @@ class MantenimientoController extends ResourceController
         return $this->respond(['status' => $r['ok'] ? 'ok' : 'error'] + $r);
     }
 
+    /**
+     * GET /api/v1/mantenimiento/enviar-checadas-diario?key=XXXX — cron diario (23:59): manda a Grupo SS la ENTRADA (primera marcación) y la SALIDA
+     * (última) de cada sesión de trabajo cerrada del biométrico. Solo actúa con GSS_BIO_MODO=diario en el .env.
+     */
+    public function enviarChecadasDiario()
+    {
+        if ($this->sinCronKey()) return $this->respond(['status' => 'error', 'message' => 'No autorizado'], 403);
+        try {
+            $r = \App\Libraries\ChecadasGssLibrary::correrDiario();
+        } catch (\Throwable $e) {
+            log_message('error', 'Cron enviar-checadas-diario: ' . $e->getMessage());
+            \App\Libraries\CronEstadoLibrary::registrar('enviar_checadas_diario', false, $e->getMessage());
+            return $this->respond(['status' => 'error', 'message' => 'Error en el envío diario de checadas'], 500);
+        }
+        if (isset($r['mensaje'])) { $det = $r['mensaje']; }
+        else {
+            $d = $r['diario'];
+            $det = "Sesiones {$d['sesiones']} (abiertas {$d['abiertas']}, ya enviadas {$d['ya_enviadas']}) · entradas {$d['entradas']}, salidas {$d['salidas']} · envió {$r['enviadas']}, rechazadas {$r['rechazadas']}, sin sede {$r['sin_sede']}, pendientes {$r['pendientes']}" . ($r['error'] ? " · {$r['error']}" : '');
+        }
+        \App\Libraries\CronEstadoLibrary::registrar('enviar_checadas_diario', (bool)$r['ok'], $det);
+        return $this->respond(['status' => $r['ok'] ? 'ok' : 'error'] + $r);
+    }
+
     /** GET /api/v1/mantenimiento/gss-mapear-sedes?key=XXXX&simular=1&limite=100 — liga servicios de SIAG con las sedes de Grupo SS por nombre exacto. */
     public function mapearSedesGss()
     {

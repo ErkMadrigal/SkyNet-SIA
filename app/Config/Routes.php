@@ -201,6 +201,7 @@ $routes->group('api', function ($routes) {
         $routes->get('mantenimiento/purgar-evidencias', 'Api\V1\MantenimientoController::purgarEvidencias');
         $routes->get('mantenimiento/corregir-cierres', 'Api\V1\MantenimientoController::corregirCierres');
         $routes->get('mantenimiento/enviar-checadas', 'Api\V1\MantenimientoController::enviarChecadas');
+        $routes->get('mantenimiento/enviar-checadas-diario', 'Api\V1\MantenimientoController::enviarChecadasDiario');
         $routes->get('mantenimiento/gss-mapear-sedes', 'Api\V1\MantenimientoController::mapearSedesGss');
         $routes->get('mantenimiento/gss-resumen', 'Api\V1\MantenimientoController::resumenGss');
         $routes->get('mantenimiento/gss-enviar-coordenadas', 'Api\V1\MantenimientoController::enviarCoordenadasGss');
