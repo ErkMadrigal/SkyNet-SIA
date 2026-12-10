@@ -389,6 +389,17 @@ class ChecadasGssLibrary
 
             $lote = []; $items = [];
             foreach ($rows as $r) {
+                // Sede FIJA para el biométrico (el equipo no tiene GPS y siempre es la misma sede): GSS_BIO_SITE_ID / _POINT_ID / _SITE_NAME / _LAT / _LNG.
+                // Se usa cuando el servicio no tiene sede ligada; con GSS_BIO_FORZAR=1 se usa siempre para las marcaciones del biométrico.
+                if ($r['origen'] === 'bio' && (string)env('GSS_BIO_SITE_ID', '') !== ''
+                    && (empty($r['gss_site_id']) || filter_var(env('GSS_BIO_FORZAR', false), FILTER_VALIDATE_BOOLEAN))) {
+                    $r['gss_site_id']  = (string)env('GSS_BIO_SITE_ID');
+                    $r['gss_point_id'] = (string)env('GSS_BIO_POINT_ID', '');
+                    $r['servicio']     = (string)env('GSS_BIO_SITE_NAME', $r['servicio'] ?? '');
+                    $r['s_lat']        = env('GSS_BIO_LAT', null);
+                    $r['s_lng']        = env('GSS_BIO_LNG', null);
+                    $r['latitud']      = null; $r['longitud'] = null;
+                }
                 $lat = is_numeric($r['latitud']) ? (float)$r['latitud'] : (is_numeric($r['s_lat']) ? (float)$r['s_lat'] : null);
                 $lng = is_numeric($r['longitud']) ? (float)$r['longitud'] : (is_numeric($r['s_lng']) ? (float)$r['s_lng'] : null);
                 // CURP y nombre son obligatorios para Grupo SS: sin ellos no se manda (se rechazaría sin remedio)

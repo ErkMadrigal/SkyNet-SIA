@@ -32,9 +32,9 @@ Content-Type: application/json
       "time": "20:15:00",
       "timeZone": "America/Mexico_City",
       "type": "ENTRADA",
-      "siteId": "05cedb3a-9168-4219-a732-95c43f1462ca",
+      "siteId": "c519e323-8de0-48c4-9fa5-83acaab29363",
       "pointId": "a8fca4e3-fc8e-43ef-a338-ae089885e05f",
-      "siteName": "TOLUCA 2",
+      "siteName": "ASIPONA VERACRUZ",
       "approximateLocation": { "latitude": 19.3388, "longitude": -99.7347 },
       "lateMinutes": 0
     }
@@ -45,7 +45,8 @@ Content-Type: application/json
 
 ### 1. Buscar sede (por nombre, código o id; mínimo 3 caracteres)
 # @name buscar
-GET {{base}}/api/external/v1/sites?q=Mex&limit=10
+# GET {{base}}/api/external/v1/sites?q=ver&limit=10
+GET {{base}}/api/external/v1/sites?q=OPERATIVAS%20del%20Puerto&limit=10
 X-Api-Key: {{key}}
 
 
@@ -63,7 +64,7 @@ Content-Type: application/json
 
 {
   "points": [
-    { "name": "CENTRO CULTURAL GOMEZ PALACIO", "latitude": 25.551072, "longitude": -103.500376 }
+    { "name": "Recinto Portuario de Veracruz", "latitude": 19.2086022, "longitude": -96.1459192 }
   ]
 }
 
