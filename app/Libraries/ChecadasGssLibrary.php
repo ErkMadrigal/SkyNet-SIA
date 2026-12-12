@@ -52,6 +52,12 @@ class ChecadasGssLibrary
         return ['ok' => $env['ok'], 'encoladas' => $nuevas, 'asipona_entradas' => $asip['entradas'], 'asipona_salidas' => $asip['salidas']] + $env;
     }
 
+    /** Cliente cuyas checadas se mandan a Grupo SS (GSS_CLIENTE_ID en el .env, p. ej. 31 = ASIPONA). 0 = todos los clientes. */
+    private static function clienteGss(): int
+    {
+        return max(0, (int)env('GSS_CLIENTE_ID', 0));
+    }
+
     /* ───────────────────────── 1) ENCOLAR ───────────────────────── */
 
     public static function encolar($db): int
@@ -65,10 +71,13 @@ class ChecadasGssLibrary
         $cur = (int)($db->query("SELECT COALESCE(MAX(id_origen),0) m FROM checadas_gss_cola WHERE origen='app'")->getRow()->m ?? 0);
         $filtroSistema = $db->fieldExists('origen', 'asistencias') ? "AND (a.origen IS NULL OR a.origen <> 'sistema')" : '';
         $retardo = $db->fieldExists('minutos_retardo', 'asistencias') ? 'a.minutos_retardo' : '0';
+        $cli = self::clienteGss();
+        $filtroCliApp = $cli ? "AND a.id_empleado IN (SELECT id FROM empleados WHERE id_cliente = {$cli})" : '';
+        $filtroCliBio = $cli ? "AND (b.id_empleado IS NULL OR e.id_cliente = {$cli})" : '';
         $rows = $db->query("
             SELECT a.id, a.id_empleado, a.id_ubicacion, a.fecha, a.hora, a.id_status, a.latitud, a.longitud, {$retardo} AS retardo
             FROM asistencias a
-            WHERE a.id > ? AND a.fecha >= ? AND CONCAT(a.fecha,' ',a.hora) >= ? AND a.id_status IN (1,2) {$filtroSistema}
+            WHERE a.id > ? AND a.fecha >= ? AND CONCAT(a.fecha,' ',a.hora) >= ? AND a.id_status IN (1,2) {$filtroSistema} {$filtroCliApp}
             ORDER BY a.id LIMIT 3000", [$cur, $desde, $desdeDT])->getResultArray();
         foreach ($rows as $r) {
             $tipo = (int)$r['id_status'] === 1 ? 'ENTRADA' : 'SALIDA';
@@ -86,7 +95,7 @@ class ChecadasGssLibrary
         $rows = $db->query("
             SELECT b.id, b.id_empleado, b.fecha, b.hora, e.id_turno, e.id_ubicacion_principal AS ubic
             FROM biometrico_logs b LEFT JOIN empleados e ON e.id = b.id_empleado
-            WHERE b.id > ? AND b.fecha >= ? AND CONCAT(b.fecha,' ',b.hora) >= ?
+            WHERE b.id > ? AND b.fecha >= ? AND CONCAT(b.fecha,' ',b.hora) >= ? {$filtroCliBio}
             ORDER BY b.id LIMIT 3000", [$cur, $desde, $desdeDT])->getResultArray();
         foreach ($rows as $r) {
             if (!$r['id_empleado']) {
@@ -277,8 +286,10 @@ class ChecadasGssLibrary
 
         $desdeEnv = ($desdeParam !== null && $desdeParam !== '') ? $desdeParam : trim((string)env('GSS_BIO_DIARIO_DESDE', ''));
         $desde = preg_match('/^\d{4}-\d{2}-\d{2}$/', $desdeEnv) ? $desdeEnv : (clone $now)->modify('-2 days')->format('Y-m-d');
+        $cli = self::clienteGss();
+        $filtroCli = $cli ? "AND id_empleado IN (SELECT id FROM empleados WHERE id_cliente = {$cli})" : '';
         $rows = $db->query("SELECT id, id_empleado, fecha, hora FROM biometrico_logs
-                            WHERE id_empleado IS NOT NULL AND fecha >= ? AND CONCAT(fecha,' ',hora) <= ?
+                            WHERE id_empleado IS NOT NULL AND fecha >= ? AND CONCAT(fecha,' ',hora) <= ? {$filtroCli}
                             ORDER BY id_empleado, fecha, hora, id", [$desde, $now->format($F)])->getResultArray();
 
         $sesiones = []; $ses = null; $gap = $gapH * 3600;
@@ -400,6 +411,11 @@ class ChecadasGssLibrary
         $enviadas = $rechazadas = $sinSede = 0; $error = null; $lotes = 0; $vacios = 0;
         $tam = max(1, min(500, $tam));
         $filtroOrigen = in_array($origen, ['bio', 'app'], true) ? "AND q.origen = '{$origen}'" : '';
+        // Las 'sin_sede' solo se vuelven a tomar cuando su servicio YA tiene gss_site_id (o es biométrico con sede fija en el .env).
+        // Antes se recorrían las ~39 mil una por una en cada corrida (miles de UPDATE cada 5 min) y el hosting respondía 503.
+        $bioFijo = (string)env('GSS_BIO_SITE_ID', '') !== '';
+        $cliEnv = self::clienteGss();
+        $filtroSede = ($cliEnv ? "AND (q.id_empleado IS NULL OR e.id_cliente = {$cliEnv}) " : '') . "AND (q.estado <> 'sin_sede' OR (s.gss_site_id IS NOT NULL AND s.gss_site_id <> '')" . ($bioFijo ? " OR q.origen = 'bio'" : '') . ')';
         while ($lotes < $maxLotes) {
             $rows = $db->query("
                 SELECT q.*, e.curp, CONCAT_WS(' ', e.nombre, e.paterno, e.materno) AS nombre_completo,
@@ -411,6 +427,7 @@ class ChecadasGssLibrary
                   AND (q.proximo_intento IS NULL OR q.proximo_intento <= NOW())
                   AND CONCAT(q.fecha, ' ', q.hora) <= ?
                   {$filtroOrigen}
+                  {$filtroSede}
                   " . ($soloIds !== null ? 'AND q.id IN (' . implode(',', array_map('intval', $soloIds ?: [0])) . ')' : '') . "
                 ORDER BY q.fecha, q.hora, q.id LIMIT {$tam}", [(new \DateTime('now', $mx))->modify('+2 minutes')->format('Y-m-d H:i:s')])->getResultArray();
             if (!$rows) break;
