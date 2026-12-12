@@ -120,7 +120,8 @@ class MantenimientoController extends ResourceController
                 preg_match('/^\d{4}-\d{2}-\d{2}$/', $ds) ? $ds : null,
                 (int)($this->request->getGet('lotes') ?: 5),   // ?lotes=N (def. 5) y ?tam=N checadas por lote (def. 100, máx. 500)
                 (int)($this->request->getGet('tam') ?: 100),
-                (int)($this->request->getGet('timeout') ?: 30)
+                (int)($this->request->getGet('timeout') ?: 30),
+                is_numeric($this->request->getGet('gap_h')) ? (float)$this->request->getGet('gap_h') : null
             );
         } catch (\Throwable $e) {
             log_message('error', 'Cron enviar-checadas-diario: ' . $e->getMessage());

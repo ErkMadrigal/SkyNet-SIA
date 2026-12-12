@@ -527,7 +527,7 @@ class EmpleadoModel extends Model
     /**
      * Cierra entradas que se quedaron sin salida. La duración del turno se cuenta desde la
      * entrada real (12 X 12: entró 6 pm -> termina 6 am); si ya pasaron $graciaMin minutos
-     * (4 h por defecto, CIERRE_GRACIA_MIN) después de ese fin, se agrega una salida a la hora
+     * (30 min en 12x12, 90 min en 24x24) después de ese fin, se agrega una salida a la hora
      * de fin del turno con estado_salida = 'no_registrada'. Sirve para que no se descuadren los reportes y para
      * que el empleado pueda registrar su entrada del siguiente turno.
      *
@@ -536,8 +536,7 @@ class EmpleadoModel extends Model
      */
     public function cerrarEntradasAbiertas(?int $idEmpleado = null, ?\DateTime $ahora = null, ?int $graciaMin = null): int
     {
-        // Tolerancia después de cumplir la duración del turno (12 X 12 -> a las 16 h sin salida se cierra)
-        $graciaMin = $graciaMin ?? max(0, (int) env('CIERRE_GRACIA_MIN', 240));
+        // Tolerancia después de cumplir la duración del turno: 30 min (12 X 12) o 90 min (24 X 24); null = según el turno
         $tz    = new \DateTimeZone('America/Mexico_City');
         $ahora = $ahora ?: new \DateTime('now', $tz);
 
@@ -686,7 +685,7 @@ class EmpleadoModel extends Model
     {
         $tz     = new \DateTimeZone('America/Mexico_City');
         $ahora  = new \DateTime('now', $tz);
-        $grac   = max(0, (int) env('CIERRE_GRACIA_MIN', 240));
+        $grac   = null;   // según el turno (30 / 90 min)
         $res    = ['revisados' => 0, 'corregidos' => 0, 'reabiertos' => 0, 'sin_cambio' => 0, 'sin_turno' => 0, 'muestra' => []];
 
         $filas = $this->db->query("

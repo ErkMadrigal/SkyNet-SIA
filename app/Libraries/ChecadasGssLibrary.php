@@ -268,7 +268,7 @@ class ChecadasGssLibrary
      * Las sesiones que ya tienen algo enviado en ese rango se omiten (no se duplica). Desde GSS_BIO_DIARIO_DESDE (AAAA-MM-DD) o 2 días atrás.
      * @return array{sesiones:int,abiertas:int,ya_enviadas:int,entradas:int,salidas:int}
      */
-    public static function consolidarDiario($db, ?\DateTime $ahora = null, int $gapH = 8, ?float $cierreH = null, ?string $desdeParam = null): array
+    public static function consolidarDiario($db, ?\DateTime $ahora = null, float $gapH = 12.0, ?float $cierreH = null, ?string $desdeParam = null): array
     {
         $tz  = new \DateTimeZone(self::TZ);
         $now = $ahora ?: new \DateTime('now', $tz);
@@ -295,8 +295,15 @@ class ChecadasGssLibrary
 
         foreach ($sesiones as $s) {
             $out['sesiones']++;
-            // Sesión cerrada = ya pasaron $cierreH horas desde su última marcación (por defecto, las mismas del hueco)
-            if ($now->getTimestamp() - $s['last_ts'] < ($cierreH ?? $gapH) * 3600) { $out['abiertas']++; continue; }   // sigue abierta: se manda otro día
+            // Sesión cerrada: con ?cierre_h explícito, ya pasaron esas horas desde su última marcación. Si no, se espera a que
+            // pasen 3 h de la última marcación Y a que termine el turno (+1 h), para no mandar solo la ENTRADA de quien aún no sale.
+            if ($cierreH !== null) {
+                $cerradaEn = $s['last_ts'] + (int)round($cierreH * 3600);
+            } else {
+                $durH      = self::duracionEmpleadoH($db, (int)$s['last']['id_empleado']);
+                $cerradaEn = max($s['last_ts'] + 3 * 3600, $s['first_ts'] + (int)round($durH * 3600) + 3600);
+            }
+            if ($now->getTimestamp() < $cerradaEn) { $out['abiertas']++; continue; }   // sigue abierta: se manda en la siguiente corrida
             $f = $s['first']; $l = $s['last'];
             $ya = $db->query("SELECT 1 FROM checadas_gss_cola WHERE id_empleado = ? AND estado <> 'omitida'
                               AND CONCAT(fecha,' ',hora) BETWEEN ? AND ? LIMIT 1",
@@ -313,8 +320,21 @@ class ChecadasGssLibrary
         return $out;
     }
 
+    /** Duración (h) del turno del empleado para saber cuándo debió salir; 8 h (turnos de ASIPONA) si no se conoce. */
+    private static function duracionEmpleadoH($db, int $idEmp): float
+    {
+        static $cache = [];
+        if (isset($cache[$idEmp])) return $cache[$idEmp];
+        $h = null;
+        try {
+            $t = (int)($db->query('SELECT id_turno FROM empleados WHERE id = ?', [$idEmp])->getRow()->id_turno ?? 0);
+            if ($t) $h = TurnosLibrary::duracionHoras($t);
+        } catch (\Throwable $e) { /* sin turno */ }
+        return $cache[$idEmp] = ($h !== null && $h > 0 && $h <= 24) ? (float)$h : 8.0;
+    }
+
     /** Corrida del cron diario (23:59): encola lo nuevo, consolida las sesiones cerradas y manda. */
-    public static function correrDiario(?float $cierreH = null, ?string $desde = null, int $maxLotes = 5, int $tam = 100, int $timeout = 30): array
+    public static function correrDiario(?float $cierreH = null, ?string $desde = null, int $maxLotes = 5, int $tam = 100, int $timeout = 30, ?float $gapH = null): array
     {
         @set_time_limit(300);
         @ignore_user_abort(true);   // si el hosting corta la conexión del navegador, la corrida termina igual
@@ -326,7 +346,9 @@ class ChecadasGssLibrary
         }
         $db = \Config\Database::connect();
         $nuevas = self::encolar($db);
-        $d      = self::consolidarDiario($db, null, 8, $cierreH, $desde);
+        // Hueco máximo entre marcaciones de una misma sesión: 12 h (un turno de 8 h con salida tarde NO se parte en dos). GSS_BIO_GAP_H o ?gap_h lo cambian.
+        $gap    = $gapH !== null && $gapH > 0 ? $gapH : max(1.0, (float)env('GSS_BIO_GAP_H', 12));
+        $d      = self::consolidarDiario($db, null, $gap, $cierreH, $desde);
         $env    = self::enviar($db, max(1, min(20, $maxLotes)), max(5, min(60, $timeout)), null, 'bio', $tam);   // solo biométrico: no recorre el rezago de la app
         return ['ok' => $env['ok'], 'encoladas' => $nuevas, 'diario' => $d] + $env;
     }

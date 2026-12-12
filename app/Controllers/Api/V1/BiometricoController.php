@@ -254,27 +254,11 @@ class BiometricoController extends ResourceController
             }
         }
 
-        // ── Incidencia retardo grave ──────────────────────────────
-        if ($estadoEntrada === 'retardo_grave') {
-            try {
-                $db->table('incidencias')->insert([
-                    'id_empleado' => $idEmpleado,
-                    'tipo'        => 'retardo',
-                    'descripcion' => "Retardo de {$minutosRetardo} minutos en entrada",
-                    'fecha'       => $ahora->format('Y-m-d'),
-                    'hora'        => $ahora->format('H:i:s'),
-                    'estatus'     => 0,
-                    'activo'      => 1,
-                    'created_at'  => $ahora->format('Y-m-d H:i:s'),
-                ]);
-            } catch (\Exception $e) {
-                log_message('error', 'Error incidencia retardo: ' . $e->getMessage());
-            }
-        }
+        // Las incidencias ya no se llevan: el retardo solo queda en la asistencia (estado_entrada / minutos_retardo).
 
         // ── Lógica de SALIDA — nunca se bloquea; solo se marca si fue anticipada ──
         // Puede checar salida a cualquier hora (antes o después de su horario). Si sale
-        // más de 15 min antes de que termine su turno queda como "anticipada" y el panel
+        // 30 min o más antes de que termine su turno queda como "anticipada" y el panel
         // lo muestra. No requiere autorización previa.
         $ultimaEntrada    = null;
         $estadoSalida     = null;
@@ -287,24 +271,36 @@ class BiometricoController extends ResourceController
                 [$idEmpleado]
             )->getRowArray();
 
-            if ($ultimaEntrada && $configTurno) {
+            if ($ultimaEntrada) {
                 $fechaEntrada = new \DateTime(
                     $ultimaEntrada['fecha'] . ' ' . $ultimaEntrada['hora'],
                     new \DateTimeZone('America/Mexico_City')
                 );
-                $fechaSalida = clone $fechaEntrada;
-                if ($configTurno['siguiente_dia']) {
-                    $fechaSalida->modify('+1 day');
+                // El turno cuenta desde la entrada REAL (si llegó antes, de ahí corre su horario): 12x12 entra 9 am -> sale 9 pm
+                $fechaSalida = $idTurno ? \App\Libraries\TurnosLibrary::horaSalida($idTurno, $fechaEntrada) : null;
+                if (!$fechaSalida && $configTurno) {   // sin duración conocida: horario fijo del turno
+                    $fechaSalida = clone $fechaEntrada;
+                    if ($configTurno['siguiente_dia']) $fechaSalida->modify('+1 day');
+                    [$hSal, $mSal] = explode(':', $configTurno['salida']);
+                    $fechaSalida->setTime((int)$hSal, (int)$mSal, 0);
                 }
-                [$hSal, $mSal] = explode(':', $configTurno['salida']);
-                $fechaSalida->setTime((int)$hSal, (int)$mSal, 0);
-
-                $faltan = (int)floor(($fechaSalida->getTimestamp() - $ahora->getTimestamp()) / 60);
-                if ($faltan > 15) {
-                    $estadoSalida      = 'anticipada';
-                    $minutosAnticipada = $faltan;
-                } else {
-                    $estadoSalida = 'normal';
+                if ($fechaSalida) {
+                    $faltan = (int)floor(($fechaSalida->getTimestamp() - $ahora->getTimestamp()) / 60);
+                    if ($faltan >= 30) {   // 30 min o más antes de terminar su turno = salida anticipada
+                        $estadoSalida      = 'anticipada';
+                        $minutosAnticipada = $faltan;
+                        // La app nueva pide confirmación antes de registrar (la vieja no manda 'acepta_confirmacion' y se registra directo)
+                        $aceptaConfirmacion = filter_var($this->request->getVar('acepta_confirmacion'), FILTER_VALIDATE_BOOLEAN);
+                        if ($aceptaConfirmacion && !$anticipadaConfirmada && !$esOffline) {
+                            return $this->respond([
+                                'status'  => 'confirmar_anticipada',
+                                'message' => 'Vas a salir antes de tu hora',
+                                'data'    => ['minutos_faltan' => $faltan, 'hora_salida' => $fechaSalida->format('H:i')],
+                            ], 200);
+                        }
+                    } else {
+                        $estadoSalida = 'normal';
+                    }
                 }
             }
         }

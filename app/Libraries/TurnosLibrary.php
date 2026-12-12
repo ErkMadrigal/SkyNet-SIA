@@ -68,8 +68,19 @@ class TurnosLibrary
         return null;
     }
 
+    /**
+     * Tolerancia (min) después del fin del turno para cerrarlo solo: 30 min en turnos de hasta 12 h (12x12),
+     * 90 min en turnos largos (24x24). Se cambian con CIERRE_GRACIA_12H_MIN / CIERRE_GRACIA_24H_MIN en el .env.
+     */
+    public static function graciaMin(int $idTurno): int
+    {
+        $h = self::duracionHoras($idTurno);
+        if ($h !== null && $h > 12.5) return max(0, (int)env('CIERRE_GRACIA_24H_MIN', 90));
+        return max(0, (int)env('CIERRE_GRACIA_12H_MIN', 30));
+    }
+
     /** Momento a partir del cual una entrada sin salida debe cerrarse. */
-    public static function horaLimite(int $idTurno, \DateTime $entrada, int $graciaMin): ?\DateTime
+    public static function horaLimite(int $idTurno, \DateTime $entrada, ?int $graciaMin = null): ?\DateTime
     {
         $fin = self::horaSalida($idTurno, $entrada);
         if (!$fin) return null;
@@ -79,7 +90,7 @@ class TurnosLibrary
             $l->modify('+' . (int)round($lim * 60) . ' minutes');
             return $l < $fin ? $fin : $l;
         }
-        return (clone $fin)->modify("+{$graciaMin} minutes");
+        return (clone $fin)->modify('+' . ($graciaMin ?? self::graciaMin($idTurno)) . ' minutes');
     }
 
     /** Horas de duración del turno (lee el texto del catálogo; respaldo: ventana fija conocida). */
